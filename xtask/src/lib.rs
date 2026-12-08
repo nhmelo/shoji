@@ -151,6 +151,59 @@ impl Workspace {
         Ok(())
     }
 
+    /// Fuzzes every target in `fuzz/` for `seconds` each, with debug assertions on.
+    ///
+    /// Each target's corpus grows in `target/fuzz/corpus/` across runs. An input that
+    /// crashes is saved in `target/fuzz/artifacts/` and should become a regression test.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a prerequisite is missing or a target crashes.
+    pub fn fuzz(&self, seconds: u32) -> Result<(), Error> {
+        let toolchain = Toolchain::resolve(&self.root)?;
+        let fuzz_dir = self.root.join("fuzz");
+        let out_dir = self.root.join("target/fuzz");
+        let targets = toolchain
+            .cargo_tool(CargoTool::Fuzz)
+            .arg("list")
+            .arg("--fuzz-dir")
+            .arg(&fuzz_dir)
+            .current_dir(&self.root)
+            .read()?;
+        for target in targets.lines() {
+            output::step(&format!("Fuzzing {target} for {seconds} s"));
+            let corpus = out_dir.join("corpus").join(target);
+            let artifacts = out_dir.join("artifacts").join(target);
+            for dir in [&corpus, &artifacts] {
+                fs::create_dir_all(dir).map_err(|source| Error::Io {
+                    action: "creating",
+                    path: dir.clone(),
+                    source,
+                })?;
+            }
+            toolchain
+                .cargo_tool(CargoTool::Fuzz)
+                .args(["run", target, "--debug-assertions"])
+                // Without AddressSanitizer: libghostty, most of the code under test, isn't
+                // instrumented, and shoji-vt's unsafe code runs under it in `sanitize`.
+                // ASan also slows a run about 17-fold, and on macOS its memory grows with
+                // every input until libFuzzer stops the run as out of memory.
+                .args(["--sanitizer", "none", "--fuzz-dir"])
+                .arg(&fuzz_dir)
+                .arg("--target-dir")
+                .arg(&out_dir)
+                .arg(&corpus)
+                .arg("--")
+                .arg(format!("-max_total_time={seconds}"))
+                // libFuzzer takes the last value, so this overrides cargo-fuzz's own.
+                .arg(format!("-artifact_prefix={}/", artifacts.display()))
+                .current_dir(&self.root)
+                .run()?;
+        }
+        output::success("No crashes found");
+        Ok(())
+    }
+
     /// Runs every check in the definition of done, fastest first.
     ///
     /// This is exactly what CI runs.

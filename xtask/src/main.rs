@@ -32,6 +32,12 @@ enum Task {
     Test,
     /// Runs every Rust test under AddressSanitizer (for changes to unsafe code).
     Sanitize,
+    /// Fuzzes every target in `fuzz/` (for changes to code that parses outside bytes).
+    Fuzz {
+        /// How long to fuzz each target.
+        #[arg(long, default_value_t = 60)]
+        seconds: u32,
+    },
     /// Runs everything in the definition of done: formatting, lints, tests and a build.
     Check,
     /// Removes all build output.
@@ -73,6 +79,7 @@ fn main() -> ExitCode {
         Task::Codegen => workspace.codegen(),
         Task::Test => workspace.test(),
         Task::Sanitize => workspace.sanitize(),
+        Task::Fuzz { seconds } => workspace.fuzz(seconds),
         Task::Check => workspace.check(),
         Task::Clean => workspace.clean(),
     };

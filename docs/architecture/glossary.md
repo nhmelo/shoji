@@ -33,6 +33,9 @@ discuss and update the glossary first. Don't invent a synonym. Terms marked
 | **Grid size** (`GridSize`) | A screen's dimensions in rows and columns. Never zero. |
 | **Snapshot** (`ScreenSnapshot`) | An immutable copy of a pane's screen (and nearby scrollback) at a moment, as the app renders it. |
 | **Dirty region** | The rows changed since a client's last update. |
+| **Key event** (`KeyEvent`) | A keystroke as clients send it: the physical key (a W3C `KeyboardEvent.code` such as `KeyA`), modifiers, and the text it produced. The daemon encodes it into input bytes for the pane's keyboard modes. |
+| **Reply** | Bytes the VT engine writes back to a pane's program, answering a query in its output, such as a cursor position report. |
+| **Capture** | A pane's text as plain lines, the way a user copying it would get it: scrollback, then screen, with wrapped lines joined. |
 
 ## System
 

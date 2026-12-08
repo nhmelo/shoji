@@ -35,6 +35,7 @@ Everything goes through `cargo xtask` (a Cargo alias for the `xtask` crate):
 | `cargo xtask codegen` | Regenerates committed [generated code](#generated-code) |
 | `cargo xtask test` | All Rust and Swift tests |
 | `cargo xtask sanitize` | All Rust tests under AddressSanitizer, with the pinned nightly; for changes to `unsafe` or FFI code ([unsafe-and-ffi](../rust/unsafe-and-ffi.md#9-test-unsafe-code-harder)) |
+| `cargo xtask fuzz [--seconds N]` | Every [fuzz target](../rust/testing.md#fuzzing) for N seconds each (default 60); for changes to code that parses outside bytes |
 | `cargo xtask check` | Everything in the [definition of done](definition-of-done.md): formatting, generated code freshness, lints, `cargo deny`, tests, and a full build. CI runs exactly this. |
 | `cargo xtask clean` | Removes all build output (`.tools/` is kept) |
 
@@ -49,6 +50,7 @@ Everything goes through `cargo xtask` (a Cargo alias for the `xtask` crate):
 | cargo-nextest | 0.9.152 | `CargoTool::version` in `xtask/src/toolchain.rs` |
 | cargo-deny | 0.22.3 | same |
 | bindgen-cli | 0.73.2 | same |
+| cargo-fuzz | 0.13.2 | same |
 | Nightly Rust, for AddressSanitizer only | nightly-2026-12-01 | `SANITIZER_TOOLCHAIN` in `xtask/src/toolchain.rs` |
 | Zig | 0.17.1, by SHA-256 | `Vendored` in `xtask/src/vendored.rs` |
 | libghostty-vt, source and deps tarballs | 1.0.2, by SHA-256 | same |
@@ -77,7 +79,7 @@ this layout:
 
 ```
 .tools/
-  bin/                     cargo-nextest, cargo-deny, bindgen
+  bin/                     cargo-nextest, cargo-deny, bindgen, cargo-fuzz
   downloads/               verified tarballs, reused by later setups
   zig/zig                  the Zig compiler
   libghostty-vt/src/       the libghostty-vt source tarball, unpacked
@@ -110,7 +112,8 @@ held to the same standards as the rest of the Rust code.
 ### 2. Every output goes under `target/`
 Cargo's output (including libghostty's Zig build, inside Cargo's `OUT_DIR`), SwiftPM's
 scratch directory (`target/swift`), app bundles (`target/bundle`), sanitizer builds
-(`target/asan`) and codegen checks (`target/codegen`). `cargo xtask clean` really resets
+(`target/asan`), fuzzing builds, corpora and crashes (`target/fuzz`) and codegen checks
+(`target/codegen`). `cargo xtask clean` really resets
 the build. Only `setup` writes elsewhere: `.tools/`, and the sanitizer nightly, which
 rustup keeps in its own home.
 

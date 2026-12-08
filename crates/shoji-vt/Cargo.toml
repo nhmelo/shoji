@@ -1,0 +1,23 @@
+[package]
+name = "shoji-vt"
+description = "Safe terminal state over libghostty-vt: the one place in Rust that knows libghostty."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+shoji-vt-sys.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+divan.workspace = true
+insta.workspace = true
+proptest.workspace = true
+
+[[bench]]
+name = "screen"
+harness = false
+
+[lints]
+workspace = true

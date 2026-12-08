@@ -1,0 +1,9 @@
+---
+source: crates/shoji-vt/tests/screen.rs
+assertion_line: 75
+expression: "screen_after(3, 8, b\"hello\\r\\nworld\")"
+---
+│hello···│
+│world···│
+│········│
+cursor Cursor { position: Some(CursorPosition { row: 1, col: 5 }), visible: true, blinking: false, shape: Block }

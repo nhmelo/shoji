@@ -54,8 +54,12 @@ child writes ─► PTY ─► shojid reads in chunks ─► libghostty-vt updat
 
 **Input (keyboard → program):**
 ```
-NSEvent / NSTextInputClient ─► app encodes terminal input bytes ─► socket ─► shojid ─► PTY write
+NSEvent / NSTextInputClient ─► key event (physical key, modifiers, text) ─► socket
+   ─► shojid encodes it for the pane's keyboard modes (libghostty) ─► PTY write
 ```
+The daemon encodes keys because the modes that decide the bytes (application cursor
+keys, the kitty keyboard protocol) are terminal state, which lives in the daemon. Every
+client sends the same key events and gets the same encoding.
 
 **Control (any client → daemon):**
 ```

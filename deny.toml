@@ -15,10 +15,16 @@ allow = ["MIT", "Apache-2.0", "Unicode-3.0"]
 confidence-threshold = 0.9
 # shoji's own crates are unpublished and carry no license field.
 private = { ignore = true }
+# libFuzzer, which libfuzzer-sys bundles, is under LLVM's permissive NCSA license. It's
+# linked only into fuzz targets, which are never distributed.
+exceptions = [{ crate = "libfuzzer-sys", allow = ["NCSA"] }]
 
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+# shoji's own crates depend on each other by path, without a version; they're never
+# published.
+allow-wildcard-paths = true
 
 [sources]
 unknown-registry = "deny"

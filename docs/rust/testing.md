@@ -65,8 +65,14 @@ Daemon integration tests spawn real processes in real PTYs, but:
 ## Fuzzing
 
 Every decoder that accepts bytes from outside the process (protocol frames from clients,
-template files, anything forwarded to libghostty) has a `cargo-fuzz` target. Crashes found
-by fuzzing become regular regression tests.
+template files, anything forwarded to libghostty) has a `cargo-fuzz` target in `fuzz/`.
+Crashes found by fuzzing become regular regression tests.
+
+`cargo xtask fuzz [--seconds N]` runs every target for N seconds (default 60). Run it,
+and report how long, for changes to code a target covers. A target drives the code the
+way the daemon does: `vt_feed` interleaves program output with resizes, screen reads,
+text capture and key encoding. The corpus is kept in `target/fuzz/corpus/` between runs;
+a crashing input lands in `target/fuzz/artifacts/`.
 
 ## Benchmarks
 

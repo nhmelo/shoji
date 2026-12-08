@@ -19,7 +19,7 @@ cargo test --doc --workspace --locked
 ## Toolchain
 
 `rust-toolchain.toml` pins an exact stable release (with `rustfmt` and `clippy`) so every
-agent and machine builds the same way. cargo-nextest and cargo-deny are pinned too and
+agent and machine builds the same way. cargo-nextest, cargo-deny and cargo-fuzz are pinned too and
 installed into `.tools/` by `cargo xtask setup`. Versions and how to bump them:
 [build.md](../workflow/build.md#what-is-pinned-and-where).
 

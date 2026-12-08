@@ -1,0 +1,10 @@
+---
+source: crates/shoji-vt/tests/screen.rs
+assertion_line: 100
+expression: "screen_after(2, 4, b\"ab\\x1b[44m\\x1b[K\\x1b[0m\")"
+---
+│ab··│
+│····│
+0,2 "" Narrow fg=default bg=#81a2be ul=default {} None
+0,3 "" Narrow fg=default bg=#81a2be ul=default {} None
+cursor Cursor { position: Some(CursorPosition { row: 0, col: 2 }), visible: true, blinking: false, shape: Block }

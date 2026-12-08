@@ -38,7 +38,7 @@ models or controllers that can be tested **without AppKit**. A view controller l
 than a few hundred lines is a sign that logic has crept in.
 
 ### 4. Terminal input is raw, and must support input methods
-- Terminal views receive raw key events (`keyDown(with:)`) and translate them to terminal input bytes, honoring the terminal's modes (application cursor keys, etc.).
+- Terminal views receive raw key events (`keyDown(with:)`) and send them to the daemon as key events: the physical key, the modifiers, and the text the key produced. The daemon turns them into terminal input bytes, because the modes that decide those bytes (application cursor keys, the kitty keyboard protocol) live there. The app never encodes terminal input itself.
 - Implement **`NSTextInputClient`** for IME composition (Japanese, Chinese, Korean input, dead keys, the emoji picker). Showing the marked (in-progress) text correctly is part of being native.
 - App shortcuts (⌘-keys) go through the **menu** and **responder chain**, not ad-hoc key monitoring. Only keys the app doesn't claim go to the terminal.
 

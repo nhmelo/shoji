@@ -1,0 +1,11 @@
+---
+source: crates/shoji-vt/tests/screen.rs
+assertion_line: 90
+expression: "screen_after(2, 6, \"日本\\r\\ne\\u{301}👍🏽\".as_bytes())"
+---
+│日本··│
+│é👍🏽···│
+0,0 "日" Wide fg=default bg=default ul=default {} None
+0,2 "本" Wide fg=default bg=default ul=default {} None
+1,1 "👍🏽" Wide fg=default bg=default ul=default {} None
+cursor Cursor { position: Some(CursorPosition { row: 1, col: 3 }), visible: true, blinking: false, shape: Block }

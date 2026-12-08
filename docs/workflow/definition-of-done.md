@@ -41,6 +41,8 @@ Changes to `unsafe` or FFI code also need a clean run of:
 ```bash
 cargo xtask sanitize
 ```
+Changes to code that parses bytes from outside the process also need a clean run of
+`cargo xtask fuzz` (see [testing](../rust/testing.md#fuzzing)).
 
 ### Performance
 - [ ] Changes on a hot path were checked against [performance budgets](../architecture/performance-budgets.md).

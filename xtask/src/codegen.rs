@@ -97,6 +97,9 @@ fn generate_libghostty_bindings(
         .args(["--allowlist-function", "ghostty_.*"])
         .args(["--allowlist-type", "Ghostty.*"])
         .args(["--allowlist-var", "GHOSTTY_.*"])
+        // Evaluates constants written as casts, such as `GHOSTTY_STYLE_FLAG_BOLD`, which
+        // bindgen's own macro parser skips.
+        .arg("--clang-macro-fallback")
         .args(["--sort-semantically", "--merge-extern-blocks"])
         .args(["--formatter", "none"])
         .arg("--")

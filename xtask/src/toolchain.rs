@@ -35,10 +35,12 @@ pub(crate) enum CargoTool {
     Deny,
     /// Generates the libghostty bindings in `shoji-vt-sys`.
     Bindgen,
+    /// Builds and runs the fuzz targets in `fuzz/`.
+    Fuzz,
 }
 
 impl CargoTool {
-    const ALL: [Self; 3] = [Self::Nextest, Self::Deny, Self::Bindgen];
+    const ALL: [Self; 4] = [Self::Nextest, Self::Deny, Self::Bindgen, Self::Fuzz];
 
     /// The crate that provides the tool.
     fn package(self) -> &'static str {
@@ -46,6 +48,7 @@ impl CargoTool {
             Self::Nextest => "cargo-nextest",
             Self::Deny => "cargo-deny",
             Self::Bindgen => "bindgen-cli",
+            Self::Fuzz => "cargo-fuzz",
         }
     }
 
@@ -55,6 +58,7 @@ impl CargoTool {
             Self::Nextest => "cargo-nextest",
             Self::Deny => "cargo-deny",
             Self::Bindgen => "bindgen",
+            Self::Fuzz => "cargo-fuzz",
         }
     }
 
@@ -64,6 +68,7 @@ impl CargoTool {
             Self::Nextest => "0.9.152",
             Self::Deny => "0.22.3",
             Self::Bindgen => "0.73.2",
+            Self::Fuzz => "0.13.2",
         }
     }
 
@@ -74,6 +79,7 @@ impl CargoTool {
             Self::Nextest => Some("nextest"),
             Self::Deny => Some("deny"),
             Self::Bindgen => None,
+            Self::Fuzz => Some("fuzz"),
         }
     }
 }
@@ -163,7 +169,7 @@ impl Toolchain {
         let invocation = Invocation::new(tools_bin(&self.tools_dir).join(tool.binary()));
         match tool {
             CargoTool::Bindgen => invocation.env("LIBCLANG_PATH", self.libclang_dir()),
-            CargoTool::Nextest | CargoTool::Deny => invocation,
+            CargoTool::Nextest | CargoTool::Deny | CargoTool::Fuzz => invocation,
         }
         .args(tool.subcommand())
     }
