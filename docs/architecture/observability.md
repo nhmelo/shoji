@@ -40,10 +40,14 @@ arguments may contain **passwords, tokens and private data**.
 - A debug-only capture facility, if ever added, is explicit opt-in, local-only and documented in [security-and-privacy.md](security-and-privacy.md).
 
 ### 5. Daemon logs are persistent and bounded
-`shojid` writes logs to `~/Library/Logs/shoji/` with size-based rotation, because when it
-misbehaves no terminal may be watching. The log level is configurable at runtime through the
-protocol, so it can be raised while reproducing a problem without restarting the daemon
-(which would kill every shell).
+`shojid` writes logs to `~/Library/Logs/shoji/<channel>/shojid.log` with size-based rotation,
+because when it misbehaves no terminal may be watching. Past 10 MiB the file becomes
+`shojid.log.1`, older ones shift up, and three are kept, so logs never exceed 40 MiB. A
+dedicated thread does the writing, so a slow disk never blocks a task; if its queue fills,
+lines are dropped and the next line written says how many. Panics are logged there too.
+The log level is configurable at runtime through the protocol, so it can be raised while
+reproducing a problem without restarting the daemon (which would kill every shell). Until
+the protocol exists, `shojid --log-level` sets it at startup.
 
 ### 6. Count what matters for the budgets
 Keep cheap counters for: bytes processed per pane, frames coalesced or dropped per client,

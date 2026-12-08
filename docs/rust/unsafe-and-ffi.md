@@ -17,7 +17,7 @@ Only these crates/modules may contain `unsafe` (update this list when it changes
 |---|---|
 | `shoji-vt-sys` | Raw bindings to libghostty (generated, no logic); its link tests call the C API directly |
 | `shoji-vt::{ffi, terminal, render, key}` | Safe wrapper over `shoji-vt-sys`: object ownership and result codes, the terminal and its callbacks, reading the screen, encoding keys |
-| `shoji-daemon::pty` | PTY allocation, `fork`/`exec`-level process setup, terminal ioctls |
+| `shoji-daemon::pty` | Setting up a pane's program between `fork` and `exec` (new session, controlling terminal), registering the PTY master with tokio, marking inherited descriptors close-on-exec |
 
 The workspace denies `unsafe_code` everywhere (see [tooling.md](tooling.md)). A designated
 module opts back in with `#![allow(unsafe_code, reason = "…")]` at the top of that module only.

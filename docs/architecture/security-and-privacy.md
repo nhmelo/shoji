@@ -9,7 +9,7 @@ terminals. Mistakes here are serious.
 ## Rules
 
 ### 1. The socket is private to the user
-- The daemon's socket lives in a per-user directory with mode `0700`; the socket itself is `0600`.
+- The daemon's socket lives in its state directory, `~/Library/Application Support/shoji/<channel>/`, which the daemon creates with mode `0700` (tightening it if it's looser, refusing it if another user owns it); the socket itself is `0600`. Its path must fit macOS's 103-byte limit, which `DaemonPaths` checks before the daemon starts.
 - On every connection, verify the peer is the same user (`getpeereid`) and reject anything else.
 - **No network listeners.** Remote access, if ever added, is a separate, explicit, authenticated feature with its own ADR.
 
@@ -41,8 +41,10 @@ persisted to disk (e.g. saved scrollback, if ever added) is stored with user-onl
 permissions and documented.
 
 ### 6. Child processes get a clean inheritance
-Children inherit only what they should: no daemon file descriptors (`O_CLOEXEC` everywhere),
-no daemon-internal environment variables beyond those documented (e.g. a `SHOJI_PANE` id).
+Children inherit only what they should: no daemon file descriptors (`O_CLOEXEC` everywhere,
+and `shojid` marks any descriptor it inherited close-on-exec at startup), and an environment
+of exactly the pane spec's variables plus two the daemon sets: `TERM=xterm-256color` and
+`SHOJI_PANE`, the pane's id. Nothing from the daemon's own environment leaks through.
 
 ### 7. Validate all protocol input
 Every message field is bounds-checked, every size capped, and every id verified to belong to

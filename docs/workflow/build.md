@@ -133,8 +133,9 @@ half-built one.
 Every build has a **channel** (see the [glossary](../architecture/glossary.md#system)):
 `dev` (the default for `build` and `run`) or `release`. The channel sets the bundle
 identifier (`io.shoji.app.dev` or `io.shoji.app`) and the app name ("shoji Dev" or "shoji").
-When the daemon lands, it will also set the socket, lock and log locations, so a dev
-build can never attach to or restart the daemon that holds your real shells.
+The daemon takes the channel too (`shojid --channel dev|release`, `dev` by default), and it
+picks the daemon's state directory (lock and socket) and log directory, so a dev build can
+never attach to or restart the daemon that holds your real shells.
 
 ### 6. One build, one identity
 `xtask` stamps a **build id** into the bundle's `Info.plist` (`ShojiBuildID`): the version,
