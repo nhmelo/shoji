@@ -52,6 +52,15 @@ pub enum Error {
         actual: String,
     },
 
+    /// A generator rejected its input, such as a protocol schema with a syntax error.
+    #[error("could not generate {}: {detail}", path.display())]
+    Generator {
+        /// The file being generated.
+        path: PathBuf,
+        /// What the generator reported.
+        detail: String,
+    },
+
     /// A generated file differs from what its generator produces now.
     #[error("{} is out of date; run `cargo xtask codegen`", path.display())]
     StaleGeneratedCode {

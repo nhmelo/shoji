@@ -1,0 +1,9 @@
+{
+  "request": {
+    "id": "10",
+    "sendInput": {
+      "paneId": "7",
+      "paste": "echo one\necho two\n"
+    }
+  }
+}

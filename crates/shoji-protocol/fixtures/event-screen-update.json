@@ -1,0 +1,64 @@
+{
+  "event": {
+    "screenUpdate": {
+      "paneId": "7",
+      "size": {
+        "rows": 24,
+        "columns": 7
+      },
+      "rows": [
+        {
+          "index": 3,
+          "row": {
+            "text": "a日本",
+            "cellTextLengths": [
+              1,
+              3,
+              0,
+              3,
+              0,
+              0,
+              0
+            ],
+            "wideCells": [
+              1,
+              3
+            ],
+            "styles": [
+              {
+                "cells": 1,
+                "style": {
+                  "foreground": 13395558,
+                  "bold": true
+                }
+              },
+              {
+                "cells": 4,
+                "style": {
+                  "underlineColor": 255,
+                  "underline": "UNDERLINE_CURLY"
+                }
+              },
+              {
+                "cells": 2,
+                "style": {}
+              }
+            ]
+          }
+        }
+      ],
+      "cursor": {
+        "position": {
+          "row": 3,
+          "column": 5
+        },
+        "visible": true,
+        "blinking": true,
+        "shape": "CURSOR_SHAPE_BAR"
+      },
+      "topRow": "1200",
+      "oldestRow": "40",
+      "historyGeneration": "2"
+    }
+  }
+}

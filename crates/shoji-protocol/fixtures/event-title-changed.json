@@ -1,0 +1,8 @@
+{
+  "event": {
+    "titleChanged": {
+      "paneId": "7",
+      "title": "vim README.md"
+    }
+  }
+}

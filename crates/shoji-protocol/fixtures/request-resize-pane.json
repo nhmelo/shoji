@@ -1,0 +1,12 @@
+{
+  "request": {
+    "id": "5",
+    "resizePane": {
+      "paneId": "7",
+      "size": {
+        "rows": 50,
+        "columns": 200
+      }
+    }
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "event": {
+    "paneExited": {
+      "paneId": "7",
+      "status": {
+        "code": 1
+      }
+    }
+  }
+}

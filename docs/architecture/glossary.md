@@ -35,6 +35,7 @@ discuss and update the glossary first. Don't invent a synonym. Terms marked
 | **Dirty region** | The rows changed since a client's last update. |
 | **Key event** (`KeyEvent`) | A keystroke as clients send it: the physical key (a W3C `KeyboardEvent.code` such as `KeyA`), modifiers, and the text it produced. The daemon encodes it into input bytes for the pane's keyboard modes. |
 | **Reply** | Bytes the VT engine writes back to a pane's program, answering a query in its output, such as a cursor position report. |
+| **Row number** | A row's position counted from the first row a pane ever had. Stable while output scrolls; renumbered only when a new *history generation* starts (a resize that rewraps lines, clearing the scrollback). |
 | **Capture** | A pane's text as plain lines, the way a user copying it would get it: scrollback, then screen, with wrapped lines joined. |
 
 ## System
@@ -44,6 +45,7 @@ discuss and update the glossary first. Don't invent a synonym. Terms marked
 | **Daemon** (`shojid`) | The background process that owns all sessions and processes. |
 | **App** | The macOS GUI client (`shoji.app`). |
 | **CLI** (`shoji`) | The command-line client. |
+| **Frame** | One protocol message on the socket: its length as 4 bytes, then the encoded message. |
 | **Client** | Anything connected to the daemon's socket: the app, a CLI invocation, an agent. |
 | **Agent** | An automated client (e.g. an AI coding agent) driving shoji through the CLI or protocol. |
 | **Intent** | A request from the UI to change daemon state ("split pane 3 right"). |

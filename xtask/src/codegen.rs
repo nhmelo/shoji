@@ -2,31 +2,50 @@
 //! committed copy is what its generator produces now.
 //!
 //! Builds never run generators. Committing their output keeps builds free of the
-//! generators' dependencies (bindgen needs libclang) and puts every change to generated
-//! code in front of a reviewer.
+//! generators' dependencies (bindgen needs libclang, the protocol needs a protobuf
+//! compiler) and puts every change to generated code in front of a reviewer.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use prost::Message as _;
+use prost_types::FileDescriptorSet;
+use prost_types::compiler::{CodeGeneratorRequest, CodeGeneratorResponse, Version};
+
 use crate::process::Invocation;
 use crate::toolchain::{CargoTool, Toolchain};
 use crate::vendored::Vendored;
-use crate::{Error, create_dir_all, output};
+use crate::{Error, Profile, create_dir_all, output, remove_dir_if_present, swift_package_args};
+
+/// The directory the protocol schema's imports are relative to.
+const PROTOCOL_SCHEMA_ROOT: &str = "crates/shoji-protocol/proto";
+/// The protocol schema, relative to [`PROTOCOL_SCHEMA_ROOT`].
+const PROTOCOL_SCHEMA: &str = "shoji/v1/shoji.proto";
 
 /// A committed file produced by a generator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Generated {
     /// Rust bindings to the libghostty-vt C API, in `shoji-vt-sys`.
     LibghosttyBindings,
+    /// The protocol's Rust types, with their JSON form, in `shoji-protocol`.
+    ProtocolRust,
+    /// The protocol's Swift types, in `ShojiProtocol`.
+    ProtocolSwift,
 }
 
 impl Generated {
-    const ALL: [Self; 1] = [Self::LibghosttyBindings];
+    const ALL: [Self; 3] = [
+        Self::LibghosttyBindings,
+        Self::ProtocolRust,
+        Self::ProtocolSwift,
+    ];
 
     /// The committed file, relative to the workspace root.
     fn path(self) -> &'static str {
         match self {
             Self::LibghosttyBindings => "crates/shoji-vt-sys/src/bindings.rs",
+            Self::ProtocolRust => "crates/shoji-protocol/src/wire.rs",
+            Self::ProtocolSwift => "app/Sources/ShojiProtocol/Wire.pb.swift",
         }
     }
 
@@ -34,6 +53,8 @@ impl Generated {
     fn generate(self, toolchain: &Toolchain, root: &Path, out: &Path) -> Result<(), Error> {
         match self {
             Self::LibghosttyBindings => generate_libghostty_bindings(toolchain, root, out),
+            Self::ProtocolRust => generate_protocol_rust(root, out),
+            Self::ProtocolSwift => generate_protocol_swift(toolchain, root, out),
         }
     }
 }
@@ -48,7 +69,28 @@ pub(crate) fn regenerate(toolchain: &Toolchain, root: &Path) -> Result<(), Error
         output::step(&format!("Generating {}", generated.path()));
         generated.generate(toolchain, root, &root.join(generated.path()))?;
     }
-    Ok(())
+    regenerate_protocol_fixtures(root)
+}
+
+/// Rewrites the protocol's golden fixtures from the samples in its fixtures test.
+///
+/// Unlike the files in [`Generated`], `verify` doesn't check these: the test itself
+/// fails when they're stale, so `cargo test` catches it too.
+fn regenerate_protocol_fixtures(root: &Path) -> Result<(), Error> {
+    const FIXTURES: &str = "crates/shoji-protocol/fixtures";
+    output::step(&format!("Generating {FIXTURES}"));
+    Invocation::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+        .args([
+            "test",
+            "--locked",
+            "--package",
+            "shoji-protocol",
+            "--test",
+            "fixtures",
+        ])
+        .env("SHOJI_WRITE_FIXTURES", root.join(FIXTURES))
+        .current_dir(root)
+        .run()
 }
 
 /// Checks that every committed generated file matches what its generator produces now.
@@ -115,6 +157,106 @@ fn generate_libghostty_bindings(
     rustfmt(root, out)
 }
 
+/// Generates the protocol's Rust types with prost, and their JSON form with pbjson.
+///
+/// The output isn't run through rustfmt, which can't fit some of pbjson's lines; the crate
+/// marks the module `#[rustfmt::skip]`.
+fn generate_protocol_rust(root: &Path, out: &Path) -> Result<(), Error> {
+    let schema = compile_protocol_schema(root, out)?;
+    let parts = root.join("target/codegen/parts/protocol-rust");
+    remove_dir_if_present(&parts)?;
+    create_dir_all(&parts)?;
+    let generator_error = |error: std::io::Error| Error::Generator {
+        path: out.to_path_buf(),
+        detail: error.to_string(),
+    };
+    prost_build::Config::new()
+        .out_dir(&parts)
+        .compile_fds(schema.clone())
+        .map_err(generator_error)?;
+    pbjson_build::Builder::new()
+        .register_descriptors(&schema.encode_to_vec())
+        .map_err(generator_error)?
+        .out_dir(&parts)
+        .build(&[".shoji.v1"])
+        .map_err(generator_error)?;
+    let types = read_string(&parts.join("shoji.v1.rs"))?;
+    let json = read_string(&parts.join("shoji.v1.serde.rs"))?;
+    write(
+        out,
+        &format!(
+            "// Generated by `cargo xtask codegen` from {PROTOCOL_SCHEMA_ROOT}/{PROTOCOL_SCHEMA}. Do not edit.\n\n{types}\n{json}"
+        ),
+    )
+}
+
+/// Generates the protocol's Swift types with swift-protobuf's `protoc-gen-swift`, built
+/// from the version the app package pins.
+fn generate_protocol_swift(toolchain: &Toolchain, root: &Path, out: &Path) -> Result<(), Error> {
+    const PLUGIN: &str = "protoc-gen-swift";
+    let schema = compile_protocol_schema(root, out)?;
+    let package_args = swift_package_args(root, Profile::Debug);
+    toolchain
+        .xcrun("swift")
+        .args(["build", "--product", PLUGIN])
+        .args(&package_args)
+        .run()?;
+    let bin_dir = toolchain
+        .xcrun("swift")
+        .args(["build", "--show-bin-path"])
+        .args(&package_args)
+        .read()?;
+
+    // Plugins take what protoc would send them: the schema, and which file to generate.
+    let request = CodeGeneratorRequest {
+        file_to_generate: vec![PROTOCOL_SCHEMA.into()],
+        parameter: Some("Visibility=Public,FileNaming=DropPath".into()),
+        proto_file: schema.file,
+        // protoc-gen-swift warns about compilers older than protoc 3.2, which left out
+        // JSON field names. protox fills them in, as protoc 3.2 and later do.
+        compiler_version: Some(Version {
+            major: Some(3),
+            minor: Some(2),
+            patch: Some(0),
+            suffix: Some("protox".into()),
+        }),
+    };
+    let response =
+        Invocation::new(PathBuf::from(bin_dir).join(PLUGIN)).exchange(&request.encode_to_vec())?;
+    let generator_error = |detail: String| Error::Generator {
+        path: out.to_path_buf(),
+        detail,
+    };
+    let response = CodeGeneratorResponse::decode(response.as_slice())
+        .map_err(|error| generator_error(format!("{PLUGIN} answered nonsense: {error}")))?;
+    if let Some(error) = response.error {
+        return Err(generator_error(error));
+    }
+    let [file] = response.file.as_slice() else {
+        return Err(generator_error(format!(
+            "{PLUGIN} generated {} files instead of one",
+            response.file.len()
+        )));
+    };
+    // The generated file opens with `swift-format-ignore-file`, so the linter skips it.
+    write(out, file.content.as_deref().unwrap_or_default())
+}
+
+/// Compiles the protocol schema, with its comments, for a generator writing `out`.
+fn compile_protocol_schema(root: &Path, out: &Path) -> Result<FileDescriptorSet, Error> {
+    let generator_error = |error: protox::Error| Error::Generator {
+        path: out.to_path_buf(),
+        detail: error.to_string(),
+    };
+    let mut compiler =
+        protox::Compiler::new([root.join(PROTOCOL_SCHEMA_ROOT)]).map_err(generator_error)?;
+    compiler
+        .include_source_info(true)
+        .open_file(PROTOCOL_SCHEMA)
+        .map_err(generator_error)?;
+    Ok(compiler.file_descriptor_set())
+}
+
 /// Formats `file` with the pinned rustfmt and the workspace's `rustfmt.toml`, exactly as
 /// `cargo fmt` would.
 fn rustfmt(root: &Path, file: &Path) -> Result<(), Error> {
@@ -127,6 +269,22 @@ fn rustfmt(root: &Path, file: &Path) -> Result<(), Error> {
         .arg(root.join("rustfmt.toml"))
         .arg(file)
         .run()
+}
+
+fn read_string(path: &Path) -> Result<String, Error> {
+    fs::read_to_string(path).map_err(|source| Error::Io {
+        action: "reading",
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
+fn write(path: &Path, contents: &str) -> Result<(), Error> {
+    fs::write(path, contents).map_err(|source| Error::Io {
+        action: "writing",
+        path: path.to_path_buf(),
+        source,
+    })
 }
 
 fn read(path: &Path) -> Result<Vec<u8>, Error> {

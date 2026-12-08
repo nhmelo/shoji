@@ -1,0 +1,15 @@
+{
+  "hello": {
+    "version": {
+      "major": 1
+    },
+    "buildId": "0.1.0+e70ff51af28a",
+    "refusal": {
+      "code": "ERROR_CODE_VERSION_MISMATCH",
+      "message": "the daemon speaks protocol 1, the client 2",
+      "details": {
+        "client_major": "2"
+      }
+    }
+  }
+}

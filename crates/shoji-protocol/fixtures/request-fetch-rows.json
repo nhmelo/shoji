@@ -1,0 +1,11 @@
+{
+  "request": {
+    "id": "12",
+    "fetchRows": {
+      "paneId": "7",
+      "historyGeneration": "2",
+      "firstRow": "1000",
+      "count": 100
+    }
+  }
+}

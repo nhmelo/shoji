@@ -4,6 +4,7 @@
 //! command line before running and report failures the same way.
 
 use std::ffi::OsStr;
+use std::io::Write as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -77,6 +78,43 @@ impl Invocation {
                 status,
             })
         }
+    }
+
+    /// Runs the program quietly with `input` as its standard input, and returns its
+    /// standard output.
+    ///
+    /// Standard error still goes to the terminal, so failures explain themselves.
+    ///
+    /// # Errors
+    ///
+    /// As [`run`](Self::run), plus [`Error::Spawn`] if writing the input fails.
+    pub(crate) fn exchange(mut self, input: &[u8]) -> Result<Vec<u8>, Error> {
+        let mut child = self
+            .command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .map_err(|source| self.spawn_error(source))?;
+        let mut stdin = child.stdin.take().expect("stdin was piped");
+        // Write from another thread: a program that writes output before it has read all
+        // its input would otherwise deadlock against us.
+        let input = input.to_vec();
+        let writer = std::thread::spawn(move || stdin.write_all(&input));
+        let result = child
+            .wait_with_output()
+            .map_err(|source| self.spawn_error(source))?;
+        writer
+            .join()
+            .expect("the stdin writer doesn't panic")
+            .map_err(|source| self.spawn_error(source))?;
+        if !result.status.success() {
+            return Err(Error::CommandFailed {
+                command: self.display,
+                status: result.status,
+            });
+        }
+        Ok(result.stdout)
     }
 
     /// Runs the program quietly and returns its standard output, trimmed.

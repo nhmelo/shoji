@@ -1,0 +1,12 @@
+{
+  "reply": {
+    "requestId": "4",
+    "error": {
+      "code": "ERROR_CODE_PANE_NOT_FOUND",
+      "message": "pane 9 not found",
+      "details": {
+        "pane": "9"
+      }
+    }
+  }
+}

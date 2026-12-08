@@ -1,0 +1,8 @@
+{
+  "reply": {
+    "requestId": "11",
+    "capturedText": {
+      "text": "$ ls\nREADME.md  src\n$"
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "request": {
+    "id": "3",
+    "killSession": {
+      "sessionId": "3"
+    }
+  }
+}

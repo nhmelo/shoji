@@ -73,7 +73,8 @@ impl Workspace {
         }
     }
 
-    /// Installs the pinned build tools into `.tools/`, skipping any already installed.
+    /// Installs the pinned build tools into `.tools/`, skipping any already installed, and
+    /// fetches the pinned Swift packages, so builds after it need no network.
     ///
     /// Xcode is the one prerequisite this can't install; `doctor` explains how.
     ///
@@ -82,7 +83,14 @@ impl Workspace {
     /// Returns an error if an installation fails.
     pub fn setup(&self) -> Result<(), Error> {
         toolchain::install_pinned_tools(&self.root)?;
-        self.doctor()
+        self.doctor()?;
+        let toolchain = Toolchain::resolve(&self.root)?;
+        output::step("Fetching the pinned Swift packages");
+        toolchain
+            .xcrun("swift")
+            .args(["package", "resolve"])
+            .args(swift_package_args(&self.root, Profile::Debug))
+            .run()
     }
 
     /// Regenerates every committed generated file, such as the libghostty bindings.
@@ -296,7 +304,7 @@ impl Workspace {
         toolchain
             .xcrun("swift")
             .arg("test")
-            .args(self.swift_package_args(Profile::Debug))
+            .args(swift_package_args(&self.root, Profile::Debug))
             .env(shaders::LIBRARY_ENV, shader_library)
             .run()
     }
@@ -307,30 +315,14 @@ impl Workspace {
         toolchain
             .xcrun("swift")
             .args(["build", "--product", PRODUCT])
-            .args(self.swift_package_args(profile))
+            .args(swift_package_args(&self.root, profile))
             .run()?;
         let bin_dir = toolchain
             .xcrun("swift")
             .args(["build", "--show-bin-path"])
-            .args(self.swift_package_args(profile))
+            .args(swift_package_args(&self.root, profile))
             .read()?;
         Ok(PathBuf::from(bin_dir).join(PRODUCT))
-    }
-
-    /// Arguments that point SwiftPM at the app package and keep its output under `target/`.
-    fn swift_package_args(&self, profile: Profile) -> Vec<String> {
-        let configuration = match profile {
-            Profile::Debug => "debug",
-            Profile::Release => "release",
-        };
-        vec![
-            "--package-path".into(),
-            self.root.join("app").display().to_string(),
-            "--scratch-path".into(),
-            self.root.join("target/swift").display().to_string(),
-            "--configuration".into(),
-            configuration.into(),
-        ]
     }
 
     /// The Swift files and folders that formatting covers.
@@ -373,4 +365,24 @@ fn create_dir_all(dir: &Path) -> Result<(), Error> {
         path: dir.to_path_buf(),
         source,
     })
+}
+
+/// Arguments that point SwiftPM at the app package in `root`, keep its output under
+/// `target/`, and keep the packages it fetches in `.tools/`, where `setup` puts them and
+/// `clean` leaves them.
+pub(crate) fn swift_package_args(root: &Path, profile: Profile) -> Vec<String> {
+    let configuration = match profile {
+        Profile::Debug => "debug",
+        Profile::Release => "release",
+    };
+    vec![
+        "--package-path".into(),
+        root.join("app").display().to_string(),
+        "--scratch-path".into(),
+        root.join("target/swift").display().to_string(),
+        "--cache-path".into(),
+        root.join(".tools/swiftpm").display().to_string(),
+        "--configuration".into(),
+        configuration.into(),
+    ]
 }

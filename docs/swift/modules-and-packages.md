@@ -12,7 +12,7 @@ A module is created in the change that gives it real code, never as an empty pla
 
 | Module | Status | Owns | May import |
 |---|---|---|---|
-| `ShojiProtocol` | planned | Wire types (generated from the protocol schema), framing | Foundation |
+| `ShojiProtocol` | exists | Wire types (generated from the protocol schema by `cargo xtask codegen`), framing | SwiftProtobuf |
 | `ShojiClient` | planned | Socket connection, request/reply, event streams, reconnection | `ShojiProtocol` |
 | `WorkspaceModel` | planned | The app's mirror of daemon state (`WorkspaceStore`), intents, focus and layout logic | `ShojiClient` |
 | `TerminalRendering` | exists | `ScreenSnapshot` (what to draw), the Metal renderer, glyph atlas and frame building; the shaders in `Shaders/` | Metal, QuartzCore, Core Text, Core Graphics, `os` (signposts) |
@@ -45,9 +45,13 @@ them. No feature logic lives in the app target.
 
 ### 4. Dependencies are a design decision
 Prefer Apple frameworks and the standard library. A third-party package must be
-maintained, widely used, appropriately licensed, and worth its weight. Pin versions in
-`Package.resolved` and commit it. Note why in the change that adds a significant
-dependency.
+maintained, widely used, appropriately licensed, and worth its weight. Pin each with
+`exact:` in `Package.swift`, commit `Package.resolved`, and note why in the change that
+adds it. `cargo xtask setup` fetches them, so builds stay offline.
+
+| Package | Used by | Why |
+|---|---|---|
+| swift-protobuf (Apple) | `ShojiProtocol` | Runtime for the generated wire types, and `protoc-gen-swift`, which generates them |
 
 ### 5. Bundle concerns live in `xtask`, not in the package
 `Info.plist`, signing, entitlements and bundle resources are produced by `cargo xtask

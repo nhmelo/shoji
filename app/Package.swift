@@ -24,7 +24,17 @@ let package = Package(
     products: [
         .executable(name: "ShojiApp", targets: ["ShojiApp"])
     ],
+    dependencies: [
+        // The protocol's wire types are generated from its schema by this package's
+        // protoc-gen-swift (run by `cargo xtask codegen`) and use its runtime library.
+        .package(url: "https://github.com/apple/swift-protobuf.git", exact: "1.42.1")
+    ],
     targets: [
+        .target(
+            name: "ShojiProtocol",
+            dependencies: [.product(name: "SwiftProtobuf", package: "swift-protobuf")],
+            swiftSettings: engineSettings
+        ),
         .executableTarget(
             name: "ShojiApp",
             dependencies: ["WorkspaceUI"],

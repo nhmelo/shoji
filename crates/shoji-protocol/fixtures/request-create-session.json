@@ -1,0 +1,22 @@
+{
+  "request": {
+    "id": "2",
+    "createSession": {
+      "name": "work",
+      "pane": {
+        "command": [
+          "vim",
+          "README.md"
+        ],
+        "workingDirectory": "/Users/someone/project",
+        "environment": {
+          "EDITOR": "vim"
+        }
+      },
+      "size": {
+        "rows": 24,
+        "columns": 80
+      }
+    }
+  }
+}

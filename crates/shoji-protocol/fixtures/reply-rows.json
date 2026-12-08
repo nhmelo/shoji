@@ -1,0 +1,47 @@
+{
+  "reply": {
+    "requestId": "12",
+    "rows": {
+      "historyGeneration": "2",
+      "firstRow": "1000",
+      "rows": [
+        {
+          "text": "a日本",
+          "cellTextLengths": [
+            1,
+            3,
+            0,
+            3,
+            0,
+            0,
+            0
+          ],
+          "wideCells": [
+            1,
+            3
+          ],
+          "styles": [
+            {
+              "cells": 1,
+              "style": {
+                "foreground": 13395558,
+                "bold": true
+              }
+            },
+            {
+              "cells": 4,
+              "style": {
+                "underlineColor": 255,
+                "underline": "UNDERLINE_CURLY"
+              }
+            },
+            {
+              "cells": 2,
+              "style": {}
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

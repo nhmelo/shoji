@@ -14,7 +14,8 @@ The build has three goals: **reproducible** (same inputs, same result, on any Ma
 2. Install [rustup](https://rustup.rs). From the repository root, run `rustup toolchain install`. It installs the Rust version pinned in `rust-toolchain.toml`.
 3. Run `cargo xtask setup`. It installs the pinned Cargo tools, downloads and verifies the
    pinned Zig and libghostty-vt into `.tools/` (about 60 MB), installs the pinned nightly
-   toolchain used only for AddressSanitizer, then runs `doctor`.
+   toolchain used only for AddressSanitizer, runs `doctor`, then fetches the pinned Swift
+   packages into `.tools/swiftpm`.
 
 After `setup`, builds need no network. The first build compiles libghostty, which takes
 about 80 s; Cargo caches it after that.
@@ -50,6 +51,7 @@ Everything goes through `cargo xtask` (a Cargo alias for the `xtask` crate):
 | cargo-nextest | 0.9.152 | `CargoTool::version` in `xtask/src/toolchain.rs` |
 | cargo-deny | 0.22.3 | same |
 | bindgen-cli | 0.73.2 | same |
+| swift-protobuf (runtime and `protoc-gen-swift`) | 1.42.1 | `app/Package.swift` (`exact:`) and `app/Package.resolved` |
 | cargo-fuzz | 0.13.2 | same |
 | Nightly Rust, for AddressSanitizer only | nightly-2026-12-01 | `SANITIZER_TOOLCHAIN` in `xtask/src/toolchain.rs` |
 | Zig | 0.17.1, by SHA-256 | `Vendored` in `xtask/src/vendored.rs` |
@@ -80,6 +82,7 @@ this layout:
 ```
 .tools/
   bin/                     cargo-nextest, cargo-deny, bindgen, cargo-fuzz
+  swiftpm/                 SwiftPM's cache of the pinned Swift packages
   downloads/               verified tarballs, reused by later setups
   zig/zig                  the Zig compiler
   libghostty-vt/src/       the libghostty-vt source tarball, unpacked
@@ -101,6 +104,9 @@ committed copy differs. Never edit generated files by hand; `.gitattributes` mar
 | File | Generated from |
 |---|---|
 | `crates/shoji-vt-sys/src/bindings.rs` | `include/ghostty/vt.h` in the pinned libghostty, by the pinned bindgen with Xcode's `libclang` |
+| `crates/shoji-protocol/src/wire.rs` | The protocol schema, `crates/shoji-protocol/proto/shoji/v1/shoji.proto`, compiled by protox (a protobuf compiler in Rust, so no `protoc`), with prost (types) and pbjson (their JSON form). Not formatted by rustfmt; the crate marks the module `#[rustfmt::skip]` |
+| `app/Sources/ShojiProtocol/Wire.pb.swift` | The same schema, by `protoc-gen-swift` built from the pinned swift-protobuf |
+| `crates/shoji-protocol/fixtures/` | The protocol's golden fixtures, written by its `fixtures` test from the samples in it. The test itself fails when they're stale, so `check` doesn't regenerate them |
 
 ## Rules
 
@@ -116,12 +122,14 @@ scratch directory (`target/swift`), the shader library (`target/shaders`), app b
 (`target/fuzz`), codegen checks (`target/codegen`) and renderings from failed
 reference-image tests (`target/render-tests`). `cargo xtask clean` really resets
 the build. Only `setup` writes elsewhere: `.tools/`, and the sanitizer nightly, which
-rustup keeps in its own home.
+rustup keeps in its own home. The one exception is SwiftPM, which refreshes its manifest
+cache in `.tools/swiftpm` as it builds.
 
 ### 3. Nothing unpinned is downloaded
 `setup` installs exact versions. Builds use lockfiles with `--locked`. Every download is
-pinned by version and SHA-256, fetched over HTTPS and only by `setup`, so a build after
-`setup` works offline. libghostty's Zig build reads its packages from the deps tarball
+pinned by version and SHA-256 (Swift packages by the commit in `Package.resolved`),
+fetched over HTTPS and only by `setup`, so a build after `setup` works offline: SwiftPM
+reads the packages from `.tools/swiftpm`. libghostty's Zig build reads its packages from the deps tarball
 with an empty global cache, so it can't fetch anything either.
 
 ### 4. Bundles are replaced atomically

@@ -1,0 +1,9 @@
+{
+  "request": {
+    "id": "9",
+    "sendInput": {
+      "paneId": "7",
+      "text": "ls -la\r"
+    }
+  }
+}

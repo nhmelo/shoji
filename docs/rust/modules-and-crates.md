@@ -10,13 +10,13 @@ gives it real code, never as an empty placeholder. Product crates live in `crate
 
 | Crate | Status | Kind | Owns | Depends on |
 |---|---|---|---|---|
-| `shoji-protocol` | planned | lib | Wire message types, framing, versioning | — |
+| `shoji-protocol` | exists | lib | Wire message types (generated from the protobuf schema), framing, versioning, request access kinds ([ipc-protocol](../architecture/ipc-protocol.md)) | — |
 | `shoji-vt-sys` | exists | lib | Raw libghostty bindings, generated; builds and links libghostty ([build](../workflow/build.md)) | — |
 | `shoji-vt` | exists | lib | Safe terminal-state API over libghostty: feeding output, reading the screen, encoding keys, capturing text | `shoji-vt-sys` |
 | `shoji-template` | later | lib | Template file format → `SessionSpec` | — |
 | `shoji-daemon` | planned | lib + bin (`shojid`) | Sessions, panes, PTYs, scrollback, client connections | `shoji-protocol`, `shoji-vt`, `shoji-template` |
 | `shoji-cli` | planned | bin (`shoji`) | Command-line client | `shoji-protocol`, `shoji-template` |
-| `shoji-fuzz` (in `fuzz/`) | exists | bins | cargo-fuzz targets ([testing](testing.md#fuzzing)); never a dependency | `shoji-vt` |
+| `shoji-fuzz` (in `fuzz/`) | exists | bins | cargo-fuzz targets ([testing](testing.md#fuzzing)); never a dependency | `shoji-vt`, `shoji-protocol` |
 | `xtask` | exists | lib + bin | Build, test and check tasks ([build.md](../workflow/build.md)); never a dependency of product crates | — |
 
 **Dependency direction is one-way and downward.** Lower crates never know about higher

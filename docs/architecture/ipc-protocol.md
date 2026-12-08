@@ -7,7 +7,40 @@ depend on it, and agents build on it. It's also the biggest risk of
 [information leakage](../principles/information-hiding.md#2-eliminate-information-leakage).
 Treat every change to it as an API change.
 
-> **Open decisions:** the encoding (e.g. a compact binary encoding for screen updates and JSON for control and agent calls) and the schema/code-generation approach. The rules below hold whatever is chosen.
+## How it's built
+
+- **Schema:** Protocol Buffers (proto3), in one file:
+  `crates/shoji-protocol/proto/shoji/v1/shoji.proto`. It defines every message and documents
+  what each field means; read it first.
+- **Generated code:** `cargo xtask codegen` generates the Rust types (prost) and their
+  JSON form (pbjson) into `shoji-protocol`, and the Swift types (swift-protobuf, named
+  `Wire…`) into `ShojiProtocol`. Both are committed; `cargo xtask check` fails if they're
+  stale ([build](../workflow/build.md#generated-code)). Agents in any language can
+  generate a client from the same schema.
+- **Framing:** each message is a frame: its length as a 4-byte big-endian integer, then
+  the encoded message, at most `MAX_FRAME_BYTES` (4 MiB). Clients send `ClientMessage`,
+  the daemon sends `DaemonMessage`.
+- **JSON:** proto3's standard JSON mapping, for `--json` output and the fixtures. A
+  message holding an enum value the receiver doesn't know has no JSON form there, though
+  it decodes fine from binary.
+- **Screen rows** are sent compactly: a row's text, each cell's byte length in it, the
+  wide cells, and runs of cells sharing a style. Never one message per cell.
+- **Row numbers:** rows are numbered from the first row the pane ever had, so a row keeps
+  its number as output scrolls it into the scrollback. A renumbering (a resize that
+  rewraps lines, clearing the scrollback) starts a new *history generation*;
+  `FetchRows` with an old one fails with `ERROR_CODE_HISTORY_CHANGED` rather than
+  returning the wrong rows.
+
+### Changing the protocol
+
+1. Edit `shoji.proto`. Add fields, messages, `oneof` cases and enum values; never renumber,
+   remove or repurpose one. Document every addition in the schema.
+2. Bump the minor version in `PROTOCOL_VERSION` (`crates/shoji-protocol/src/version.rs`);
+   a change that isn't an addition needs a new major version and a `shoji.v2` package.
+3. Add a sample of each new message or case to `crates/shoji-protocol/tests/fixtures.rs`,
+   and tag new requests in `Access`.
+4. Run `cargo xtask codegen`, review the generated diff and the fixtures, then
+   `cargo xtask check`.
 
 ## Rules
 
@@ -58,9 +91,9 @@ Error replies are **structured** so both people and agents can act on them:
 
 | Field | Purpose | Example |
 |---|---|---|
-| `code` | Stable, machine-matchable identifier; never changes meaning | `pane_not_found`, `template_invalid`, `version_mismatch` |
+| `code` | Stable, machine-matchable identifier (the `ErrorCode` enum); never changes meaning | `ERROR_CODE_PANE_NOT_FOUND`, `ERROR_CODE_VERSION_MISMATCH` |
 | `message` | Human-readable explanation with context | `"pane 12 not found in session 'work'"` |
-| `details` | Optional structured data | `{ "pane": 12, "session": "work" }` |
+| `details` | Optional facts, as string pairs | `{ "pane": "12", "session": "work" }` |
 
 Error codes are part of the protocol's compatibility promise: add new ones freely, never
 change or reuse an existing one.

@@ -1,0 +1,19 @@
+{
+  "reply": {
+    "requestId": "2",
+    "session": {
+      "id": "3",
+      "name": "work",
+      "panes": [
+        {
+          "id": "7",
+          "size": {
+            "rows": 24,
+            "columns": 80
+          },
+          "title": "vim README.md"
+        }
+      ]
+    }
+  }
+}

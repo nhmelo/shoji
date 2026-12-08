@@ -10,12 +10,23 @@ publish.workspace = true
 cargo-fuzz = true
 
 [dependencies]
+shoji-protocol.workspace = true
 shoji-vt.workspace = true
 libfuzzer-sys.workspace = true
+prost.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 
 [[bin]]
 name = "vt_feed"
 path = "fuzz_targets/vt_feed.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "protocol_decode"
+path = "fuzz_targets/protocol_decode.rs"
 test = false
 doc = false
 bench = false

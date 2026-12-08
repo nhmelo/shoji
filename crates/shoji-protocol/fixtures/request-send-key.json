@@ -1,0 +1,16 @@
+{
+  "request": {
+    "id": "8",
+    "sendInput": {
+      "paneId": "7",
+      "key": {
+        "code": "KeyC",
+        "modifiers": {
+          "control": true
+        },
+        "consumedModifiers": {},
+        "unshifted": "c"
+      }
+    }
+  }
+}

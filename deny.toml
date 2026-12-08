@@ -17,7 +17,11 @@ confidence-threshold = 0.9
 private = { ignore = true }
 # libFuzzer, which libfuzzer-sys bundles, is under LLVM's permissive NCSA license. It's
 # linked only into fuzz targets, which are never distributed.
-exceptions = [{ crate = "libfuzzer-sys", allow = ["NCSA"] }]
+# foldhash, under the permissive Zlib license, reaches only xtask's code generators.
+exceptions = [
+    { crate = "libfuzzer-sys", allow = ["NCSA"] },
+    { crate = "foldhash", allow = ["Zlib"] },
+]
 
 [bans]
 multiple-versions = "warn"
