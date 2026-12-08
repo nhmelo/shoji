@@ -335,6 +335,17 @@ fn reply_samples() -> Vec<(&'static str, Sample)> {
                 }),
             ),
         ),
+        (
+            "reply-error-unsupported",
+            reply(
+                6,
+                R::Error(Error {
+                    code: ErrorCode::Unsupported.into(),
+                    message: "this daemon doesn't support that request".into(),
+                    details: [].into(),
+                }),
+            ),
+        ),
         ("reply-done", reply(5, R::Done(Done {}))),
         (
             "reply-sessions",

@@ -13,11 +13,13 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
+shoji-protocol.workspace = true
 shoji-vt.workspace = true
 libc.workspace = true
+prost.workspace = true
 rustix = { workspace = true, features = ["fs", "process", "pty", "termios"] }
 thiserror.workspace = true
-tokio = { workspace = true, features = ["macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 

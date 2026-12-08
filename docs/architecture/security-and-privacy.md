@@ -43,7 +43,10 @@ permissions and documented.
 ### 6. Child processes get a clean inheritance
 Children inherit only what they should: no daemon file descriptors (`O_CLOEXEC` everywhere,
 and `shojid` marks any descriptor it inherited close-on-exec at startup), and an environment
-of exactly the pane spec's variables plus two the daemon sets: `TERM=xterm-256color` and
+the daemon builds for each pane. It starts from the user's account (`HOME`, `USER`,
+`LOGNAME` and `SHELL` from the user database), the system's default `PATH`, and
+`LC_CTYPE=UTF-8` unless the client sets a locale; then come the variables the client asked
+for, which win; last are two the daemon always sets: `TERM=xterm-256color` and
 `SHOJI_PANE`, the pane's id. Nothing from the daemon's own environment leaks through.
 
 ### 7. Validate all protocol input

@@ -4,7 +4,9 @@ use std::path::PathBuf;
 
 use anyhow::Context;
 use clap::Parser;
-use shoji_daemon::{Channel, DaemonLock, DaemonPaths, init_logging, mark_inherited_fds_cloexec};
+use shoji_daemon::{
+    Channel, Daemon, DaemonLock, DaemonPaths, init_logging, mark_inherited_fds_cloexec,
+};
 use tokio::signal::unix::{SignalKind, signal};
 use tracing::info;
 use tracing::level_filters::LevelFilter;
@@ -42,17 +44,22 @@ fn main() -> anyhow::Result<()> {
         .thread_name("shojid-worker")
         .build()
         .context("can't start the async runtime")?;
-    runtime.block_on(run(args.channel))
+    runtime.block_on(run(args.channel, &paths))
 }
 
-async fn run(channel: Channel) -> anyhow::Result<()> {
+async fn run(channel: Channel, paths: &DaemonPaths) -> anyhow::Result<()> {
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
     info!(%channel, pid = std::process::id(), version = env!("CARGO_PKG_VERSION"), "daemon started");
-    tokio::select! {
-        _ = terminate.recv() => {}
-        _ = interrupt.recv() => {}
-    }
-    info!("daemon stopping");
+    let daemon = Daemon::bind(paths)?;
+    daemon
+        .run(async {
+            tokio::select! {
+                _ = terminate.recv() => {}
+                _ = interrupt.recv() => {}
+            }
+        })
+        .await;
+    info!("daemon stopped");
     Ok(())
 }

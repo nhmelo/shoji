@@ -149,9 +149,12 @@ enum ErrorCode {
   ERROR_CODE_HISTORY_CHANGED = 7;
   // The daemon failed in a way the client can't fix. The details are in its log.
   ERROR_CODE_INTERNAL = 8;
+  // The daemon doesn't carry out this kind of request, such as one from a later minor
+  // version than the daemon's.
+  ERROR_CODE_UNSUPPORTED = 9;
 }
 
-// A screen's dimensions. Both are at least 1.
+// A screen's dimensions. Both are at least 1 and at most 1024.
 message GridSize {
   uint32 rows = 1;
   uint32 columns = 2;
@@ -212,7 +215,7 @@ message CreateSession {
   // The session's name. Empty lets the daemon choose one.
   string name = 1;
   PaneSpec pane = 2;
-  // The pane's initial size.
+  // The pane's initial size. Unset is 24 rows by 80 columns.
   GridSize size = 3;
 }
 
@@ -342,6 +345,9 @@ message Rows {
 
 // The latest state of a pane's screen. Updates are coalesced: a client that falls
 // behind gets the current contents of every row that changed, never a backlog.
+//
+// An update too large for one frame arrives as several in a row for the same pane, each
+// with some of the rows; together they list every row that changed.
 message ScreenUpdate {
   uint64 pane_id = 1;
   GridSize size = 2;

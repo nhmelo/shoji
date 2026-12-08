@@ -1,0 +1,9 @@
+{
+  "reply": {
+    "requestId": "6",
+    "error": {
+      "code": "ERROR_CODE_UNSUPPORTED",
+      "message": "this daemon doesn't support that request"
+    }
+  }
+}

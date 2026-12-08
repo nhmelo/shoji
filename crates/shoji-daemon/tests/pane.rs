@@ -29,6 +29,7 @@ fn size(rows: u16, cols: u16) -> GridSize {
 fn spec(program: &str, args: &[&str]) -> PaneSpec {
     PaneSpec {
         program: program.into(),
+        arg0: None,
         args: args.iter().map(OsString::from).collect(),
         cwd: "/".into(),
         env: vec![("PATH".into(), "/bin:/usr/bin".into())],

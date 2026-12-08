@@ -63,6 +63,10 @@ public nonisolated enum WireErrorCode: SwiftProtobuf.Enum, Swift.CaseIterable {
 
   /// The daemon failed in a way the client can't fix. The details are in its log.
   case `internal` // = 8
+
+  /// The daemon doesn't carry out this kind of request, such as one from a later minor
+  /// version than the daemon's.
+  case unsupported // = 9
   case UNRECOGNIZED(Int)
 
   public init() {
@@ -80,6 +84,7 @@ public nonisolated enum WireErrorCode: SwiftProtobuf.Enum, Swift.CaseIterable {
     case 6: self = .spawnFailed
     case 7: self = .historyChanged
     case 8: self = .internal
+    case 9: self = .unsupported
     default: self = .UNRECOGNIZED(rawValue)
     }
   }
@@ -95,6 +100,7 @@ public nonisolated enum WireErrorCode: SwiftProtobuf.Enum, Swift.CaseIterable {
     case .spawnFailed: return 6
     case .historyChanged: return 7
     case .internal: return 8
+    case .unsupported: return 9
     case .UNRECOGNIZED(let i): return i
     }
   }
@@ -110,6 +116,7 @@ public nonisolated enum WireErrorCode: SwiftProtobuf.Enum, Swift.CaseIterable {
     .spawnFailed,
     .historyChanged,
     .internal,
+    .unsupported,
   ]
 
 }
@@ -677,7 +684,7 @@ public nonisolated struct WireError: Sendable {
   public init() {}
 }
 
-/// A screen's dimensions. Both are at least 1.
+/// A screen's dimensions. Both are at least 1 and at most 1024.
 public nonisolated struct WireGridSize: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -849,7 +856,7 @@ public nonisolated struct WireCreateSession: Sendable {
   /// Clears the value of `pane`. Subsequent reads from it will return its default value.
   public mutating func clearPane() {self._pane = nil}
 
-  /// The pane's initial size.
+  /// The pane's initial size. Unset is 24 rows by 80 columns.
   public var size: WireGridSize {
     get {_size ?? WireGridSize()}
     set {_size = newValue}
@@ -1164,6 +1171,9 @@ public nonisolated struct WireRows: Sendable {
 
 /// The latest state of a pane's screen. Updates are coalesced: a client that falls
 /// behind gets the current contents of every row that changed, never a backlog.
+///
+/// An update too large for one frame arrives as several in a row for the same pane, each
+/// with some of the rows; together they list every row that changed.
 public nonisolated struct WireScreenUpdate: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -1438,7 +1448,7 @@ public nonisolated struct WirePaneExited: Sendable {
 fileprivate nonisolated let _protobuf_package = "shoji.v1"
 
 nonisolated extension WireErrorCode: SwiftProtobuf._ProtoNameProviding {
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0ERROR_CODE_UNSPECIFIED\0\u{1}ERROR_CODE_VERSION_MISMATCH\0\u{1}ERROR_CODE_INVALID_REQUEST\0\u{1}ERROR_CODE_SESSION_NOT_FOUND\0\u{1}ERROR_CODE_PANE_NOT_FOUND\0\u{1}ERROR_CODE_PANE_EXITED\0\u{1}ERROR_CODE_SPAWN_FAILED\0\u{1}ERROR_CODE_HISTORY_CHANGED\0\u{1}ERROR_CODE_INTERNAL\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0ERROR_CODE_UNSPECIFIED\0\u{1}ERROR_CODE_VERSION_MISMATCH\0\u{1}ERROR_CODE_INVALID_REQUEST\0\u{1}ERROR_CODE_SESSION_NOT_FOUND\0\u{1}ERROR_CODE_PANE_NOT_FOUND\0\u{1}ERROR_CODE_PANE_EXITED\0\u{1}ERROR_CODE_SPAWN_FAILED\0\u{1}ERROR_CODE_HISTORY_CHANGED\0\u{1}ERROR_CODE_INTERNAL\0\u{1}ERROR_CODE_UNSUPPORTED\0")
 }
 
 nonisolated extension WireKeyAction: SwiftProtobuf._ProtoNameProviding {

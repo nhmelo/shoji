@@ -202,12 +202,14 @@ impl Terminal {
         changed.then(|| self.title())
     }
 
-    /// The pane's text as a user copying it would get it: the scrollback, then the
-    /// screen. While the program uses the alternate screen (as full-screen programs do),
-    /// only that screen, which has no scrollback.
+    /// The pane's text as a user copying it would get it: up to `scrollback_rows` rows of
+    /// the scrollback (the most recent ones), then the screen. Pass `usize::MAX` for the
+    /// whole scrollback, 0 for the screen alone. While the program uses the alternate
+    /// screen (as full-screen programs do), only that screen, which has no scrollback.
     ///
     /// Lines the terminal wrapped are joined back into one, trailing spaces are removed
-    /// and trailing blank lines dropped. Styles are left out.
+    /// and trailing blank lines dropped. Styles are left out. A wrapped line that starts
+    /// above the rows asked for is captured from its first row asked for.
     ///
     /// # Errors
     ///
@@ -216,7 +218,7 @@ impl Terminal {
     /// # Panics
     ///
     /// Only if libghostty breaks its documented contract.
-    pub fn capture_text(&self) -> Result<String, VtError> {
+    pub fn capture_text(&self, scrollback_rows: usize) -> Result<String, VtError> {
         let terminal = self.raw.as_ptr();
         // SAFETY: `terminal` is a live handle and `out` a place for the formatter. A null
         // allocator selects the default one.
@@ -237,6 +239,19 @@ impl Terminal {
             )
         };
         check(result, "capturing text")?;
+        if let Some(selection) = self.recent_rows(scrollback_rows) {
+            // SAFETY: the formatter is live, and SELECTION takes a `GhosttySelection*`,
+            // which libghostty copies. Its grid references stay valid until the terminal
+            // changes, which `&self` rules out until we return.
+            let result = unsafe {
+                sys::ghostty_formatter_set(
+                    formatter.as_ptr(),
+                    sys::GhosttyFormatterOption::GHOSTTY_FORMATTER_OPT_SELECTION,
+                    (&raw const selection).cast(),
+                )
+            };
+            check(result, "capturing text")?;
+        }
 
         let mut len = 0;
         // SAFETY: the formatter is live; a null buffer asks only for the size, written
@@ -263,6 +278,131 @@ impl Terminal {
         text.truncate(len);
         Ok(String::from_utf8(text)
             .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned()))
+    }
+
+    /// A selection of the screen and its last `scrollback_rows` rows of scrollback, or
+    /// `None` if that is all the terminal has.
+    fn recent_rows(&self, scrollback_rows: usize) -> Option<sys::GhosttySelection> {
+        let mut kept: usize = 0;
+        // SAFETY: SCROLLBACK_ROWS writes a `size_t`.
+        unsafe {
+            self.get(
+                sys::GhosttyTerminalData::GHOSTTY_TERMINAL_DATA_SCROLLBACK_ROWS,
+                &mut kept,
+                "counting scrollback rows",
+            );
+        }
+        let skipped = kept
+            .checked_sub(scrollback_rows)
+            .filter(|&skipped| skipped > 0)?;
+        let size = self.size();
+        let start = self.grid_ref(
+            sys::GhosttyPointTag::GHOSTTY_POINT_TAG_SCREEN,
+            0,
+            u32::try_from(skipped).expect("scrollback rows fit libghostty's coordinates"),
+        );
+        let end = self.grid_ref(
+            sys::GhosttyPointTag::GHOSTTY_POINT_TAG_ACTIVE,
+            size.cols() - 1,
+            u32::from(size.rows() - 1),
+        );
+        Some(sys::GhosttySelection {
+            start,
+            end,
+            rectangle: false,
+        })
+    }
+
+    /// The cell at (`x`, `y`) in the coordinates `tag` names, which must be on the grid.
+    /// The reference is valid until the terminal next changes.
+    fn grid_ref(&self, tag: sys::GhosttyPointTag, x: u16, y: u32) -> sys::GhosttyGridRef {
+        let point = sys::GhosttyPoint {
+            tag,
+            value: sys::GhosttyPointValue {
+                coordinate: sys::GhosttyPointCoordinate { x, y },
+            },
+        };
+        let mut cell = sys::GhosttyGridRef {
+            node: ptr::null_mut(),
+            x: 0,
+            y: 0,
+        };
+        // SAFETY: `raw` is a live handle and `cell` a place for the reference.
+        let result =
+            unsafe { sys::ghostty_terminal_grid_ref(self.raw.as_ptr(), point, &raw mut cell) };
+        check(result, "finding a cell").expect("finding a cell doesn't allocate");
+        cell
+    }
+
+    /// Appends to `out` the bytes that pasting `text` sends to the pane's program.
+    ///
+    /// If the program turned on bracketed paste, the text is marked as a paste, so a
+    /// shell inserts it rather than running each line. If not, line breaks are sent as
+    /// the Enter key sends them. Either way, control characters that could end the paste
+    /// early or drive the terminal are replaced with spaces.
+    ///
+    /// # Panics
+    ///
+    /// Only if libghostty breaks its documented contract.
+    pub fn encode_paste(&self, text: &str, out: &mut Vec<u8>) {
+        let mut mode = sys::GhosttyTerminalModeConfig {
+            mode: BRACKETED_PASTE_MODE,
+            value: false,
+        };
+        // SAFETY: MODE reads and writes a `GhosttyTerminalModeConfig`.
+        unsafe {
+            self.get(
+                sys::GhosttyTerminalData::GHOSTTY_TERMINAL_DATA_MODE,
+                &mut mode,
+                "reading the paste mode",
+            );
+        }
+        // libghostty edits the text in place as it encodes it.
+        let mut data = text.as_bytes().to_vec();
+        let encode = |data: &mut Vec<u8>, buf: &mut [u8], written: &mut usize| {
+            // SAFETY: `data` and `buf` are valid for their lengths; libghostty writes at
+            // most `buf.len()` bytes to `buf` and its size into `written`.
+            unsafe {
+                sys::ghostty_paste_encode(
+                    data.as_mut_ptr().cast(),
+                    data.len(),
+                    mode.value,
+                    buf.as_mut_ptr(),
+                    buf.len(),
+                    written,
+                )
+            }
+        };
+        let mut needed = 0;
+        let result = encode(&mut data, &mut [], &mut needed);
+        if result == sys::GhosttyResult::GHOSTTY_SUCCESS {
+            return;
+        }
+        assert_eq!(
+            result,
+            sys::GhosttyResult::GHOSTTY_OUT_OF_SPACE,
+            "libghostty rejected sizing a paste"
+        );
+        let start = out.len();
+        out.resize(start + needed, 0);
+        let mut written = 0;
+        let result = encode(&mut data, &mut out[start..], &mut written);
+        check(result, "encoding a paste").expect("encoding a paste doesn't allocate");
+        out.truncate(start + written);
+    }
+
+    /// Reads `data` from the terminal into `out`.
+    ///
+    /// # Safety
+    ///
+    /// `T` must be the output type libghostty documents for `data`.
+    unsafe fn get<T>(&self, data: sys::GhosttyTerminalData, out: &mut T, action: &'static str) {
+        // SAFETY: `raw` is a live handle, and the caller guarantees `out` is the type
+        // libghostty writes for `data`.
+        let result = unsafe {
+            sys::ghostty_terminal_get(self.raw.as_ptr(), data, ptr::from_mut(out).cast())
+        };
+        check(result, action).expect("reading terminal data doesn't allocate");
     }
 
     /// Applies the settings every shoji terminal uses.
@@ -389,6 +529,9 @@ impl fmt::Debug for Terminal {
 /// `static inline` function `ghostty_mode_new`, which bindgen can't see:
 /// `ghostty_mode_new(2027, false)` is the mode number with the ANSI bit (bit 15) clear.
 const GRAPHEME_CLUSTER_MODE: sys::GhosttyMode = 2027;
+
+/// DEC private mode 2004: the program wants pastes marked as such.
+const BRACKETED_PASTE_MODE: sys::GhosttyMode = 2004;
 
 /// What libghostty's callbacks report during one call into it.
 #[derive(Default)]

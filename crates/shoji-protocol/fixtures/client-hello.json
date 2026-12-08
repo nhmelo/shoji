@@ -1,7 +1,8 @@
 {
   "hello": {
     "version": {
-      "major": 1
+      "major": 1,
+      "minor": 1
     },
     "buildId": "0.1.0+e70ff51af28a",
     "clientName": "shoji-cli"

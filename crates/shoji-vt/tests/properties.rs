@@ -144,6 +144,6 @@ proptest! {
         prop_assert_eq!(incremental.screen(), expected);
         prop_assert_eq!(replies, once.take_replies());
         prop_assert_eq!(incremental.title(), once.title());
-        incremental.capture_text().expect("fits in memory");
+        incremental.capture_text(usize::MAX).expect("fits in memory");
     }
 }

@@ -89,7 +89,9 @@ exited or after a one-second grace.
 **Lifecycle.** One daemon runs per user and [channel](glossary.md#system). It holds an
 `flock` on `shojid.lock` in its state directory (`~/Library/Application Support/shoji/<channel>/`,
 mode `0700`), which the kernel releases however the daemon exits, so a crash never leaves
-a stale lock. The socket will live in the same directory. Logs go to
+a stale lock. The socket, `shojid.sock` (`0600`), is in the same directory; the daemon
+replaces one a previous daemon left behind, and removes it when it stops. Stopping
+(SIGTERM or SIGINT) disconnects every client and ends every session. Logs go to
 `~/Library/Logs/shoji/<channel>/` ([observability](observability.md#5-daemon-logs-are-persistent-and-bounded)).
 
 ## Where code goes

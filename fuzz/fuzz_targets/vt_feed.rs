@@ -44,9 +44,16 @@ fuzz_target!(|script: &[u8]| {
             }
             5 => check_screen(&mut terminal),
             6 => {
-                let _ = terminal.capture_text();
+                // 255 stands for the whole scrollback; anything else is a row count.
+                let rows = script.byte().map_or(usize::MAX, |rows| match rows {
+                    255 => usize::MAX,
+                    rows => usize::from(rows),
+                });
+                let _ = terminal.capture_text(rows);
                 let _ = terminal.take_replies();
                 let _ = terminal.take_title_change();
+                let mut pasted = Vec::new();
+                terminal.encode_paste(&String::from_utf8_lossy(script.take(4)), &mut pasted);
             }
             _ => {
                 let (Some(key), Some(modifiers)) = (script.byte(), script.byte()) else {

@@ -31,6 +31,26 @@ Treat every change to it as an API change.
   `FetchRows` with an old one fails with `ERROR_CODE_HISTORY_CHANGED` rather than
   returning the wrong rows.
 
+### How the daemon serves a connection
+
+- **Handshake first.** The first message must be a `ClientHello`, within 10 seconds. A
+  client of another major version, or one that sends anything else first, gets a
+  `DaemonHello` with a `refusal`, and the connection closes.
+- **Requests in order.** The daemon carries out one request at a time per connection and
+  replies before reading the next, so a client's input reaches the pane in the order it
+  was sent. Replies come in request order.
+- **Bad input.** A field out of range is an `ERROR_CODE_INVALID_REQUEST` reply. A request
+  of a kind the daemon doesn't know, such as one from a later minor version, is
+  `ERROR_CODE_UNSUPPORTED`; so is `FetchRows`, which the daemon doesn't serve yet (and
+  `ScreenUpdate`'s row numbers are 0 until it does). A frame that doesn't decode, or a
+  second hello, closes the connection: without a request id there's no reply to send.
+- **Ids.** Session and pane ids are never reused while the daemon runs. A killed pane is
+  `ERROR_CODE_PANE_EXITED`; `ERROR_CODE_PANE_NOT_FOUND` means no pane ever had the id.
+- **Events.** After `Attach`'s reply, the client gets the pane's events: a `ScreenUpdate`
+  when rows, the cursor or the size change (all rows the first time), `TitleChanged`
+  (also on attach, if the program set a title), and `PaneExited` (also on attach, if it
+  already exited). A slow client gets the latest screen, never a backlog.
+
 ### Changing the protocol
 
 1. Edit `shoji.proto`. Add fields, messages, `oneof` cases and enum values; never renumber,

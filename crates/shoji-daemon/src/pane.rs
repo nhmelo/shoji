@@ -53,6 +53,9 @@ impl std::fmt::Display for PaneId {
 pub struct PaneSpec {
     /// The program: a path, or a name to look up in `env`'s `PATH`.
     pub program: OsString,
+    /// The name the program sees as its own (`argv[0]`), or `None` for `program`. A
+    /// login shell's starts with `-`, such as `-zsh`.
+    pub arg0: Option<OsString>,
     /// The program's arguments, not counting its name.
     pub args: Vec<OsString>,
     /// The working directory to start it in.
@@ -119,6 +122,15 @@ pub enum SpawnError {
     },
 }
 
+/// What [`Pane::summary`] reports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaneSummary {
+    /// The screen's size.
+    pub size: GridSize,
+    /// The title the program set, or empty.
+    pub title: String,
+}
+
 /// Why a request to a pane failed.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -126,6 +138,10 @@ pub enum PaneError {
     /// The pane failed (see [`PaneStatus::Failed`]) and can only be closed.
     #[error("the pane has failed")]
     Failed,
+
+    /// The pane was closed.
+    #[error("the pane was closed")]
+    Closed,
 
     /// The terminal couldn't carry out the request.
     #[error("the pane's terminal failed")]
@@ -139,14 +155,14 @@ pub enum PaneError {
 /// A running pane: the handle to its task.
 ///
 /// Dropping a pane closes it in the background; [`Pane::close`] closes it and waits.
+/// Once it's closed, every request fails with [`PaneError::Closed`].
 #[derive(Debug)]
 pub struct Pane {
     id: PaneId,
     input: mpsc::Sender<Input>,
     requests: mpsc::Sender<Request>,
+    /// Closed once the pane's task has stopped and its processes are gone.
     status: watch::Receiver<PaneStatus>,
-    /// Finishes once the pane's task has stopped and its processes are gone.
-    supervisor: JoinHandle<()>,
 }
 
 impl Pane {
@@ -167,6 +183,9 @@ impl Pane {
     ) -> Result<Self, SpawnError> {
         let terminal = Terminal::new(size, scrollback)?;
         let mut command = Command::new(&spec.program);
+        if let Some(arg0) = &spec.arg0 {
+            command.arg0(arg0);
+        }
         command
             .args(&spec.args)
             .current_dir(&spec.cwd)
@@ -193,13 +212,12 @@ impl Pane {
             to_pty: Vec::new(),
         };
         let task = tokio::spawn(task.run(input_rx, requests_rx).instrument(span.clone()));
-        let supervisor = tokio::spawn(supervise(task, status_tx).instrument(span));
+        tokio::spawn(supervise(task, status_tx).instrument(span));
         Ok(Self {
             id,
             input,
             requests,
             status,
-            supervisor,
         })
     }
 
@@ -247,8 +265,23 @@ impl Pane {
         self.send_input(Input::Key(event)).await
     }
 
+    /// Sends pasted text to the program, marked as a paste if it asked for that
+    /// (bracketed paste).
+    ///
+    /// Waits only if the pane has a backlog of input. Input is never delayed by output.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PaneError::Failed`] if the pane has failed.
+    pub async fn paste(&self, text: String) -> Result<(), PaneError> {
+        self.send_input(Input::Paste(text)).await
+    }
+
     async fn send_input(&self, input: Input) -> Result<(), PaneError> {
-        self.input.send(input).await.map_err(|_| PaneError::Failed)
+        match self.input.send(input).await {
+            Ok(()) => Ok(()),
+            Err(_) => Err(self.gone()),
+        }
     }
 
     /// Resizes the pane's terminal and PTY. The program in the foreground gets SIGWINCH.
@@ -275,36 +308,61 @@ impl Pane {
             .map_err(PaneError::from)
     }
 
+    /// The pane's text as a user copying it would get it: up to `scrollback_rows` rows of
+    /// scrollback, then the screen (see [`Terminal::capture_text`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PaneError::Failed`] if the pane has failed, or
+    /// [`PaneError::Terminal`] if the text can't be formatted.
+    pub async fn capture_text(&self, scrollback_rows: usize) -> Result<String, PaneError> {
+        self.request(|reply| Request::Capture {
+            scrollback_rows,
+            reply,
+        })
+        .await?
+        .map_err(PaneError::from)
+    }
+
+    /// The pane's size and title now.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PaneError::Failed`] if the pane has failed.
+    pub async fn summary(&self) -> Result<PaneSummary, PaneError> {
+        self.request(|reply| Request::Summary { reply }).await
+    }
+
     async fn request<T>(
         &self,
         request: impl FnOnce(oneshot::Sender<T>) -> Request,
     ) -> Result<T, PaneError> {
         let (reply, response) = oneshot::channel();
-        self.requests
-            .send(request(reply))
-            .await
-            .map_err(|_| PaneError::Failed)?;
-        response.await.map_err(|_| PaneError::Failed)
+        if self.requests.send(request(reply)).await.is_err() {
+            return Err(self.gone());
+        }
+        response.await.map_err(|_| self.gone())
+    }
+
+    /// Why the pane's task no longer takes requests.
+    fn gone(&self) -> PaneError {
+        match self.status() {
+            PaneStatus::Failed => PaneError::Failed,
+            PaneStatus::Running | PaneStatus::Exited(_) => PaneError::Closed,
+        }
     }
 
     /// Closes the pane: hangs up its terminal, ends its program's process group, and
-    /// returns once they're gone.
+    /// returns once they're gone. Closing a closed pane returns at once.
     ///
     /// The group gets SIGHUP, and SIGKILL once the program has exited or after a short
     /// grace period. Processes that left the group, such as those started with `setsid`,
     /// keep running.
-    pub async fn close(self) {
-        // Dropping the senders is what tells the task to close.
-        let Self {
-            input,
-            requests,
-            supervisor,
-            ..
-        } = self;
-        drop((input, requests));
-        if let Err(error) = supervisor.await {
-            error!(%error, "a pane supervisor failed");
-        }
+    pub async fn close(&self) {
+        // A task that already stopped doesn't need telling.
+        let _ = self.requests.send(Request::Close).await;
+        let mut stopped = self.status.clone();
+        while stopped.changed().await.is_ok() {}
     }
 
     /// Makes the pane's task panic, to test that the failure is contained.
@@ -318,6 +376,7 @@ impl Pane {
 enum Input {
     Bytes(Vec<u8>),
     Key(KeyEvent),
+    Paste(String),
 }
 
 /// A request that gets a reply. These are handled before anything else.
@@ -330,6 +389,15 @@ enum Request {
         since: ScreenVersion,
         reply: oneshot::Sender<Result<ScreenUpdate, VtError>>,
     },
+    Capture {
+        scrollback_rows: usize,
+        reply: oneshot::Sender<Result<String, VtError>>,
+    },
+    Summary {
+        reply: oneshot::Sender<PaneSummary>,
+    },
+    /// Stop: hang up and end the program.
+    Close,
     #[cfg(test)]
     Panic,
 }
@@ -389,8 +457,8 @@ impl PaneTask {
             tokio::select! {
                 biased;
                 request = requests.recv() => match request {
+                    Some(Request::Close) | None => break,
                     Some(request) => self.handle(request),
-                    None => break,
                 },
                 Some(input) = inputs.recv(), if self.to_pty.is_empty() => self.queue(input),
                 written = self.pty.write(&self.to_pty), if !self.to_pty.is_empty() => {
@@ -435,6 +503,19 @@ impl PaneTask {
             Request::ScreenUpdate { since, reply } => {
                 let _ = reply.send(self.screen.update(&mut self.terminal, since));
             }
+            Request::Capture {
+                scrollback_rows,
+                reply,
+            } => {
+                let _ = reply.send(self.terminal.capture_text(scrollback_rows));
+            }
+            Request::Summary { reply } => {
+                let _ = reply.send(PaneSummary {
+                    size: self.terminal.size(),
+                    title: self.screen.title.clone(),
+                });
+            }
+            Request::Close => unreachable!("the run loop stops on Close"),
             #[cfg(test)]
             Request::Panic => panic!("a test asked the pane to panic"),
         }
@@ -456,6 +537,7 @@ impl PaneTask {
                     warn!(%error, "dropped a key the terminal couldn't encode");
                 }
             }
+            Input::Paste(text) => self.terminal.encode_paste(&text, &mut self.to_pty),
         }
     }
 
@@ -545,6 +627,7 @@ mod tests {
     fn spawn_shell(id: u64, script: &str) -> Pane {
         let spec = PaneSpec {
             program: "/bin/sh".into(),
+            arg0: None,
             args: vec!["-c".into(), script.into()],
             cwd: "/".into(),
             env: vec![("PATH".into(), "/bin:/usr/bin".into())],

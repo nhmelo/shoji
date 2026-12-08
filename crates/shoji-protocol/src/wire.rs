@@ -178,7 +178,7 @@ pub struct Error {
         ::prost::alloc::string::String,
     >,
 }
-/// A screen's dimensions. Both are at least 1.
+/// A screen's dimensions. Both are at least 1 and at most 1024.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct GridSize {
     #[prost(uint32, tag = "1")]
@@ -262,7 +262,7 @@ pub struct CreateSession {
     pub name: ::prost::alloc::string::String,
     #[prost(message, optional, tag = "2")]
     pub pane: ::core::option::Option<PaneSpec>,
-    /// The pane's initial size.
+    /// The pane's initial size. Unset is 24 rows by 80 columns.
     #[prost(message, optional, tag = "3")]
     pub size: ::core::option::Option<GridSize>,
 }
@@ -416,6 +416,9 @@ pub struct Rows {
 }
 /// The latest state of a pane's screen. Updates are coalesced: a client that falls
 /// behind gets the current contents of every row that changed, never a backlog.
+///
+/// An update too large for one frame arrives as several in a row for the same pane, each
+/// with some of the rows; together they list every row that changed.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ScreenUpdate {
     #[prost(uint64, tag = "1")]
@@ -566,6 +569,9 @@ pub enum ErrorCode {
     HistoryChanged = 7,
     /// The daemon failed in a way the client can't fix. The details are in its log.
     Internal = 8,
+    /// The daemon doesn't carry out this kind of request, such as one from a later minor
+    /// version than the daemon's.
+    Unsupported = 9,
 }
 impl ErrorCode {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -583,6 +589,7 @@ impl ErrorCode {
             Self::SpawnFailed => "ERROR_CODE_SPAWN_FAILED",
             Self::HistoryChanged => "ERROR_CODE_HISTORY_CHANGED",
             Self::Internal => "ERROR_CODE_INTERNAL",
+            Self::Unsupported => "ERROR_CODE_UNSUPPORTED",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -597,6 +604,7 @@ impl ErrorCode {
             "ERROR_CODE_SPAWN_FAILED" => Some(Self::SpawnFailed),
             "ERROR_CODE_HISTORY_CHANGED" => Some(Self::HistoryChanged),
             "ERROR_CODE_INTERNAL" => Some(Self::Internal),
+            "ERROR_CODE_UNSUPPORTED" => Some(Self::Unsupported),
             _ => None,
         }
     }
@@ -2258,6 +2266,7 @@ impl serde::Serialize for ErrorCode {
             Self::SpawnFailed => "ERROR_CODE_SPAWN_FAILED",
             Self::HistoryChanged => "ERROR_CODE_HISTORY_CHANGED",
             Self::Internal => "ERROR_CODE_INTERNAL",
+            Self::Unsupported => "ERROR_CODE_UNSUPPORTED",
         };
         serializer.serialize_str(variant)
     }
@@ -2278,6 +2287,7 @@ impl<'de> serde::Deserialize<'de> for ErrorCode {
             "ERROR_CODE_SPAWN_FAILED",
             "ERROR_CODE_HISTORY_CHANGED",
             "ERROR_CODE_INTERNAL",
+            "ERROR_CODE_UNSUPPORTED",
         ];
 
         struct GeneratedVisitor;
@@ -2327,6 +2337,7 @@ impl<'de> serde::Deserialize<'de> for ErrorCode {
                     "ERROR_CODE_SPAWN_FAILED" => Ok(ErrorCode::SpawnFailed),
                     "ERROR_CODE_HISTORY_CHANGED" => Ok(ErrorCode::HistoryChanged),
                     "ERROR_CODE_INTERNAL" => Ok(ErrorCode::Internal),
+                    "ERROR_CODE_UNSUPPORTED" => Ok(ErrorCode::Unsupported),
                     _ => Err(serde::de::Error::unknown_variant(value, FIELDS)),
                 }
             }
