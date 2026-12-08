@@ -13,7 +13,7 @@ disagree. Everything here assumes you've absorbed [../principles](../principles/
 - **Metal** for terminal rendering. → [rendering-metal.md](rendering-metal.md)
 - **Swift Testing** for unit and integration tests. → [testing.md](testing.md)
 - **swift-format** for formatting; warnings are errors. → [tooling.md](tooling.md)
-- Minimum macOS version: see [ADR 0001](../decisions/0001-stack.md).
+- Minimum macOS version: 26. → [build.md](../workflow/build.md#what-is-pinned-and-where)
 
 ## Index
 

@@ -73,4 +73,4 @@ and can't articulate why it's justified, fix it.
 ## Process
 
 - Docs not updated with the change → [definition-of-done](../workflow/definition-of-done.md)
-- Hard-to-reverse decision with no ADR → [decisions](../decisions/README.md)
+- Hard-to-reverse decision with no written reasoning → [complexity](complexity.md#5-design-it-twice)

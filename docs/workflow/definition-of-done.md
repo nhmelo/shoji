@@ -48,7 +48,7 @@ cargo xtask sanitize
 
 ### Docs
 - [ ] Docs made wrong by this change are updated in the same change (architecture tables, crate/module lists, `unsafe` locations, glossary).
-- [ ] Hard-to-reverse decisions have an [ADR](../decisions/README.md).
+- [ ] Hard-to-reverse decisions are explained in the change description, and in the topic doc they affect.
 
 ## Commit messages
 

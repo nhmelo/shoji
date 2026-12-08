@@ -73,7 +73,7 @@ the cheapest design review there is.
 
 ### 7. Document cross-module decisions in one place
 A decision that affects several modules (wire format, threading model, lifecycle)
-goes in [../architecture](../architecture/README.md) or an [ADR](../decisions/README.md).
+goes in [../architecture](../architecture/README.md) or the topic doc it belongs to.
 Code comments link to it instead of restating it.
 
 ### 8. Comments change with the code

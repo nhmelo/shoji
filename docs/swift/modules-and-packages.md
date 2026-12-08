@@ -7,19 +7,17 @@
 
 All Swift code lives in one SwiftPM package, `app/Package.swift`, so it builds and tests
 with `swift build` / `swift test`, which matters for agents and CI. There is no Xcode
-project: `cargo xtask build` assembles the app bundle ([ADR 0003](../decisions/0003-no-xcode-project.md)).
+project: `cargo xtask build` assembles the app bundle ([build.md](../workflow/build.md)).
 A module is created in the change that gives it real code, never as an empty placeholder.
 
 | Module | Status | Owns | May import |
 |---|---|---|---|
-| `ShojiProtocol` | planned (W3) | Wire types (generated from the protocol schema), framing | Foundation |
-| `ShojiClient` | planned (W6) | Socket connection, request/reply, event streams, reconnection | `ShojiProtocol` |
-| `WorkspaceModel` | planned (W7) | The app's mirror of daemon state (`WorkspaceStore`), intents, focus and layout logic | `ShojiClient` |
-| `TerminalRendering` | planned (W8) | Metal renderer, glyph atlas, frame building | Metal, Core Text, QuartzCore |
+| `ShojiProtocol` | planned | Wire types (generated from the protocol schema), framing | Foundation |
+| `ShojiClient` | planned | Socket connection, request/reply, event streams, reconnection | `ShojiProtocol` |
+| `WorkspaceModel` | planned | The app's mirror of daemon state (`WorkspaceStore`), intents, focus and layout logic | `ShojiClient` |
+| `TerminalRendering` | planned | Metal renderer, glyph atlas, frame building | Metal, Core Text, QuartzCore |
 | `WorkspaceUI` | exists | AppKit windows, splits, pane views, input, menus; SwiftUI settings | All of the above, AppKit, SwiftUI |
 | `ShojiApp` (executable) | exists | App lifecycle, wiring dependencies together | `WorkspaceUI` |
-
-(W-numbers refer to the [milestone 1 plan](../plans/milestone-1-walking-skeleton.md).)
 
 **Dependency direction is one-way.** Only `WorkspaceUI` and the app import AppKit.
 `WorkspaceModel` has no UI imports, so its logic is testable headlessly.
@@ -44,13 +42,13 @@ them. No feature logic lives in the app target.
 ### 4. Dependencies are a design decision
 Prefer Apple frameworks and the standard library. A third-party package must be
 maintained, widely used, appropriately licensed, and worth its weight. Pin versions in
-`Package.resolved` and commit it. Record any significant dependency in an
-[ADR](../decisions/README.md).
+`Package.resolved` and commit it. Note why in the change that adds a significant
+dependency.
 
 ### 5. Bundle concerns live in `xtask`, not in the package
 `Info.plist`, signing, entitlements and bundle resources are produced by `cargo xtask
 build` ([build.md](../workflow/build.md)). Don't add an Xcode project to handle them;
-change `xtask`, or revisit [ADR 0003](../decisions/0003-no-xcode-project.md).
+change `xtask`. An Xcode project would only be worth it if UI tests need XCUITest.
 
 ## Red flags
 

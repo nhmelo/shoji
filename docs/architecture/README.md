@@ -2,7 +2,7 @@
 
 > **Use this when:** you need to know which component owns what, how data flows between the daemon, app and clients, or where new code belongs.
 
-> **Status:** planned. This describes the agreed design ([ADR 0001](../decisions/0001-stack.md)).
+> **Status:** planned. This describes the agreed design.
 > Update it as code lands; if the code and this doc disagree, fix one of them in the same change.
 
 ## Components

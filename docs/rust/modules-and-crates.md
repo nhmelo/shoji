@@ -10,15 +10,13 @@ gives it real code, never as an empty placeholder. Product crates live in `crate
 
 | Crate | Status | Kind | Owns | Depends on |
 |---|---|---|---|---|
-| `shoji-protocol` | planned (W3) | lib | Wire message types, framing, versioning | — |
-| `shoji-vt-sys` | exists | lib | Raw libghostty bindings, generated; builds and links libghostty ([ADR 0005](../decisions/0005-libghostty-integration.md)) | — |
-| `shoji-vt` | planned (W2) | lib | Safe terminal-state API over libghostty | `shoji-vt-sys` |
-| `shoji-template` | later milestone | lib | Template file format → `SessionSpec` | — |
-| `shoji-daemon` | planned (W4) | lib + bin (`shojid`) | Sessions, panes, PTYs, scrollback, client connections | `shoji-protocol`, `shoji-vt`, `shoji-template` |
-| `shoji-cli` | planned (W5) | bin (`shoji`) | Command-line client | `shoji-protocol`, `shoji-template` |
+| `shoji-protocol` | planned | lib | Wire message types, framing, versioning | — |
+| `shoji-vt-sys` | exists | lib | Raw libghostty bindings, generated; builds and links libghostty ([build](../workflow/build.md)) | — |
+| `shoji-vt` | planned | lib | Safe terminal-state API over libghostty | `shoji-vt-sys` |
+| `shoji-template` | later | lib | Template file format → `SessionSpec` | — |
+| `shoji-daemon` | planned | lib + bin (`shojid`) | Sessions, panes, PTYs, scrollback, client connections | `shoji-protocol`, `shoji-vt`, `shoji-template` |
+| `shoji-cli` | planned | bin (`shoji`) | Command-line client | `shoji-protocol`, `shoji-template` |
 | `xtask` | exists | lib + bin | Build, test and check tasks ([build.md](../workflow/build.md)); never a dependency of product crates | — |
-
-(W-numbers refer to the [milestone 1 plan](../plans/milestone-1-walking-skeleton.md).)
 
 **Dependency direction is one-way and downward.** Lower crates never know about higher
 ones. No cycles, no "common" or "utils" crate that everything depends on.

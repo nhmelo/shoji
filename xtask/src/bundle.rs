@@ -22,7 +22,7 @@ use crate::{Error, create_dir_all, remove_dir_if_present};
 /// the two installations never share preferences or Launch Services registrations.
 const BUNDLE_IDENTIFIER: &str = "io.shoji.app";
 
-/// The oldest macOS the app runs on (ADR 0004), set once in `.cargo/config.toml`.
+/// The oldest macOS the app runs on, set once in `.cargo/config.toml`.
 const MINIMUM_MACOS: &str = env!("MACOSX_DEPLOYMENT_TARGET");
 
 /// The name of the app's executable inside `Contents/MacOS`.

@@ -7,7 +7,7 @@ depend on it, and agents build on it. It's also the biggest risk of
 [information leakage](../principles/information-hiding.md#2-eliminate-information-leakage).
 Treat every change to it as an API change.
 
-> **Open decisions** (tracked in [ADR 0001](../decisions/0001-stack.md#open-questions)): the encoding (e.g. a compact binary encoding for screen updates and JSON for control and agent calls) and the schema/code-generation approach. The rules below hold whatever is chosen.
+> **Open decisions:** the encoding (e.g. a compact binary encoding for screen updates and JSON for control and agent calls) and the schema/code-generation approach. The rules below hold whatever is chosen.
 
 ## Rules
 

@@ -16,7 +16,7 @@ swift build --package-path app
 swift test --package-path app
 ```
 
-There is no Xcode project ([ADR 0003](../decisions/0003-no-xcode-project.md)). To edit or
+There is no Xcode project ([build.md](../workflow/build.md)). To edit or
 debug in Xcode, open `app/Package.swift`.
 
 ## Formatting
@@ -61,7 +61,7 @@ Run them for changes touching C interop, concurrency or the renderer.
 ## Optional: SwiftLint
 
 If we adopt SwiftLint later, it complements swift-format (style vs. correctness checks).
-Record the decision and the enabled rules in an [ADR](../decisions/README.md).
+Record the enabled rules here.
 
 ## Related
 

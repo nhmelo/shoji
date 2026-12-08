@@ -5,8 +5,7 @@ sessions and terminal state. A Swift/AppKit app renders them on the GPU. A CLI a
 socket API let scripts and agents drive everything. Goals, in order: **correct**,
 **fast and smooth**, **simple to change**.
 
-> **Status:** milestone 1 in progress ([plan](docs/plans/milestone-1-walking-skeleton.md)).
-> The guidance below is in force. The code layout in [docs/architecture](docs/architecture/README.md)
+> **Status:** early development. The guidance below is in force. The code layout in [docs/architecture](docs/architecture/README.md)
 > is mostly still the *plan*. Update it as code lands.
 
 ---
@@ -71,9 +70,7 @@ These apply to every change. Each links to its full explanation.
 | Changing the app ↔ daemon ↔ CLI protocol | [ipc-protocol](docs/architecture/ipc-protocol.md) |
 | Adding logs, metrics or tracing | [observability](docs/architecture/observability.md) |
 | Touching sockets, permissions, pane contents, agent API | [security-and-privacy](docs/architecture/security-and-privacy.md) |
-| Making a decision that's hard to reverse | [decisions](docs/decisions/README.md): write an ADR |
 | Building, testing, setting up a machine, or changing the build | [build](docs/workflow/build.md) |
-| Picking up milestone work, or deciding if something is in scope | [current plan: milestone 1](docs/plans/milestone-1-walking-skeleton.md) |
 | Optimizing anything | [performance-budgets](docs/architecture/performance-budgets.md) + [Rust](docs/rust/performance.md) / [Swift](docs/swift/memory-and-performance.md) |
 
 ---

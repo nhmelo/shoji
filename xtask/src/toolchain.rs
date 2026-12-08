@@ -19,7 +19,7 @@ pub(crate) const SANITIZER_TOOLCHAIN: &str = "nightly-2026-12-01";
 
 /// The oldest Xcode the build supports.
 ///
-/// The app targets macOS 26 (see ADR 0004); shoji is developed and tested with this
+/// The app targets macOS 26; shoji is developed and tested with this
 /// Xcode and newer.
 const MIN_XCODE: XcodeVersion = XcodeVersion {
     major: 27,
@@ -300,7 +300,7 @@ impl XcodeVersion {
 }
 
 /// Checks that the host is one the build supports. The pinned Zig is the Apple silicon
-/// build, and milestone 1 doesn't build for Intel Macs.
+/// build, and shoji doesn't build for Intel Macs.
 fn check_host() -> Check {
     const NAME: &str = "Mac";
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {

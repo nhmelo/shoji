@@ -13,8 +13,6 @@ docs/
 ├── rust/           Rust-specific rules (daemon, CLI, protocol, FFI)
 ├── swift/          Swift-specific rules (macOS app, AppKit, Metal)
 ├── architecture/   How shoji fits together: components, protocol, budgets, glossary
-├── decisions/      Architecture Decision Records (ADRs): why things are the way they are
-├── plans/          Milestone plans: scope, work items, exit criteria
 └── workflow/       How work gets done: definition of done
 ```
 
@@ -24,8 +22,6 @@ docs/
 | rust | [rust/README.md](rust/README.md) |
 | swift | [swift/README.md](swift/README.md) |
 | architecture | [architecture/README.md](architecture/README.md) |
-| decisions | [decisions/README.md](decisions/README.md) |
-| plans | [plans/milestone-1-walking-skeleton.md](plans/milestone-1-walking-skeleton.md) (current) |
 | workflow | [workflow/definition-of-done.md](workflow/definition-of-done.md) |
 
 ## Precedence

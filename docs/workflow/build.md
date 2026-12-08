@@ -4,10 +4,7 @@
 
 The build has three goals: **reproducible** (same inputs, same result, on any Mac),
 **one command** (the same command locally and in CI), and **loud when something is wrong**
-(it says what to install or run, rather than failing deep inside a tool). Why it works
-this way: [ADR 0002](../decisions/0002-build-orchestration.md),
-[ADR 0003](../decisions/0003-no-xcode-project.md) and
-[ADR 0005](../decisions/0005-libghostty-integration.md).
+(it says what to install or run, rather than failing deep inside a tool).
 
 ## First time on a machine
 
@@ -58,7 +55,7 @@ Everything goes through `cargo xtask` (a Cargo alias for the `xtask` crate):
 | Xcode | 27.0 or newer (minimum, not exact) | `MIN_XCODE` in `xtask/src/toolchain.rs` |
 | Metal toolchain | the one matching Xcode | installed with Xcode's `-downloadComponent`; `doctor` checks it |
 | Swift language and package tools | Swift 6, tools 6.2 | `app/Package.swift` |
-| Minimum macOS | 26.0 | `MACOSX_DEPLOYMENT_TARGET` in `.cargo/config.toml` (rustc, libghostty and `Info.plist` read it) and `app/Package.swift`, kept equal ([ADR 0004](../decisions/0004-minimum-macos.md)) |
+| Minimum macOS | 26.0 | `MACOSX_DEPLOYMENT_TARGET` in `.cargo/config.toml` (rustc, libghostty and `Info.plist` read it) and `app/Package.swift`, kept equal |
 
 Xcode is the one input with a minimum instead of an exact version: it can't be installed
 per project. Every Apple tool runs with `DEVELOPER_DIR` set to the Xcode that `doctor`
@@ -69,7 +66,8 @@ whatever `xcode-select` points at later, or on the Command Line Tools.
 `cargo xtask setup` and `cargo xtask check`, and say why in the commit message. For a
 download, the new SHA-256 comes from the project's published checksums, never from a
 file you just downloaded. Bumping libghostty also means running `cargo xtask codegen` and
-reviewing the bindings diff ([ADR 0005](../decisions/0005-libghostty-integration.md)).
+reviewing the bindings diff. Minor and patch releases of libghostty-vt only add to its
+API; a new major version needs a review of `shoji-vt`.
 
 ## Tools layout
 
@@ -170,5 +168,3 @@ of time with Xcode's Metal toolchain).
 - [definition-of-done.md](definition-of-done.md)
 - [../rust/tooling.md](../rust/tooling.md)
 - [../swift/tooling.md](../swift/tooling.md)
-- [ADR 0005: libghostty integration](../decisions/0005-libghostty-integration.md)
-- [Milestone 1 plan](../plans/milestone-1-walking-skeleton.md)

@@ -3,7 +3,7 @@
 > **Use this when:** working on terminal drawing, glyphs, the frame loop, scrolling or anything per-frame.
 > **Tier:** 1 (language idiom). Budgets: [../architecture/performance-budgets.md](../architecture/performance-budgets.md).
 
-> **Status:** initial guidance. Refine it with measurements from the prototype, and record major design choices in an [ADR](../decisions/README.md).
+> **Status:** initial guidance. Refine it with measurements from the prototype, and record major design choices here.
 
 Smoothness is a headline feature. The renderer's job is to put the current screen on
 the display **every refresh, on time**, with scrolling that tracks the user's fingers
