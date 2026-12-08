@@ -1,0 +1,79 @@
+# Swift: testing
+
+> **Use this when:** writing Swift tests of any kind.
+> **Tier:** 1 (language idiom). Principles: [../principles/testing.md](../principles/testing.md).
+
+## Frameworks
+
+| Kind | Framework |
+|---|---|
+| Unit and integration tests | **Swift Testing** (`import Testing`) |
+| UI automation tests | XCTest (`XCUIApplication`) |
+| Performance measurement tests | XCTest (`measure(metrics:)`) or signpost-based benchmarks |
+
+New unit tests use Swift Testing. Don't write new `XCTestCase` unit tests.
+
+## Rules
+
+### 1. Write tests with `@Test` and `#expect`
+```swift
+import Testing
+@testable import WorkspaceModel
+
+@Suite struct LayoutTests {
+    @Test func splittingAPaneKeepsFocusOnTheOriginal() throws {
+        var layout = Layout(root: .pane(PaneID(1)))
+        let newPane = try layout.split(PaneID(1), direction: .right, newPane: PaneID(2))
+
+        #expect(layout.focusedPane == PaneID(1))
+        #expect(layout.panes == [PaneID(1), newPane])
+    }
+}
+```
+- `#expect` for checks that should continue on failure; **`#require`** for preconditions the rest of the test depends on (it throws and stops the test): `let pane = try #require(layout.pane(id))`.
+- Name tests for the behavior, as in [../principles/testing.md](../principles/testing.md#2-one-behavior-per-test-named-for-that-behavior). Use `@Test("…")` display names when a sentence reads better.
+
+### 2. Parameterize instead of copy-pasting
+```swift
+@Test(arguments: [GridSize(rows: 1, columns: 1), GridSize(rows: 500, columns: 1000)])
+func resizeKeepsCursorInBounds(size: GridSize) { … }
+```
+
+### 3. Tests are independent and run in parallel
+Swift Testing runs tests in parallel by default. Suites are structs: set up state in `init`,
+with no shared mutable statics. A test that needs isolation from others is a design smell;
+fix the shared state instead of serializing.
+
+### 4. Async tests, events and time
+- Mark tests `async` and `await` directly.
+- Verify that events happen with `confirmation(expectedCount:)`, not with sleeps.
+- Inject time: types that wait or debounce take a `some Clock<Duration>`, and tests pass a controllable test clock.
+- Wait on conditions with a timeout. Never `Task.sleep` to "give it time".
+
+### 5. Test models headlessly
+`WorkspaceModel` logic (layout math, focus rules, intent handling, reconnection behavior) is
+tested without AppKit, against a **fake daemon client** implementing the client protocol.
+This is the boundary we fake. See [../principles/testing.md](../principles/testing.md#5-use-test-doubles-only-at-boundaries-you-own).
+
+### 6. Contract tests against the daemon's fixtures
+`ShojiProtocol` decodes the **same golden fixture files** that the Rust protocol crate
+produces and verifies. If either side changes encoding, a contract test fails. See
+[../architecture/ipc-protocol.md](../architecture/ipc-protocol.md#6-test-the-contract-on-both-sides).
+
+### 7. Render tests compare images with tolerance
+Renderer tests draw a known `ScreenSnapshot` to an offscreen texture and compare it
+against a reference image with a small per-pixel tolerance. Reference images live next
+to the tests; updates are reviewed like code.
+
+## Red flags
+
+- New `XCTestCase` unit tests.
+- `Task.sleep` / `sleep` in tests.
+- Tests that depend on execution order or shared statics.
+- UI-layer tests for logic that could be tested in `WorkspaceModel`.
+- A protocol change without a fixture update on both sides.
+
+## Related
+
+- [../principles/testing.md](../principles/testing.md)
+- [tooling.md](tooling.md)

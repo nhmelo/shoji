@@ -1,0 +1,5 @@
+# Bump deliberately, in its own change. See docs/workflow/build.md.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

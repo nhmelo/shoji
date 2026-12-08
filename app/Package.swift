@@ -1,0 +1,44 @@
+// swift-tools-version: 6.2
+
+// The shoji macOS app. Every module and test lives in this package, so the app builds and
+// tests with plain `swift build` / `swift test`; `cargo xtask build` assembles the bundle.
+// What each module owns: docs/swift/modules-and-packages.md.
+
+import PackageDescription
+
+/// Settings for every target: Swift 6 (complete concurrency checking), Approachable
+/// Concurrency, and warnings as errors. See docs/swift/tooling.md.
+let engineSettings: [SwiftSetting] = [
+    .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
+    .enableUpcomingFeature("InferIsolatedConformances"),
+    .treatAllWarnings(as: .error),
+]
+
+/// Settings for the app and UI targets, which default to the main actor.
+let uiSettings: [SwiftSetting] = engineSettings + [.defaultIsolation(MainActor.self)]
+
+let package = Package(
+    name: "Shoji",
+    // Must match MINIMUM_MACOS in xtask/src/bundle.rs (ADR 0004).
+    platforms: [.macOS(.v26)],
+    products: [
+        .executable(name: "ShojiApp", targets: ["ShojiApp"])
+    ],
+    targets: [
+        .executableTarget(
+            name: "ShojiApp",
+            dependencies: ["WorkspaceUI"],
+            swiftSettings: uiSettings
+        ),
+        .target(
+            name: "WorkspaceUI",
+            swiftSettings: uiSettings
+        ),
+        .testTarget(
+            name: "WorkspaceUITests",
+            dependencies: ["WorkspaceUI"],
+            swiftSettings: uiSettings
+        ),
+    ],
+    swiftLanguageModes: [.v6]
+)

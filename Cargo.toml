@@ -1,0 +1,47 @@
+[workspace]
+resolver = "3"
+members = ["xtask"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[workspace.dependencies]
+clap = { version = "4.6.10", default-features = false, features = [
+    "std",
+    "derive",
+    "help",
+    "usage",
+    "error-context",
+] }
+thiserror = "2.0.21"
+
+[workspace.lints.rust]
+unsafe_code = "deny"              # designated modules opt in; see docs/rust/unsafe-and-ffi.md
+missing_docs = "warn"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+
+# Pedantic lints we deliberately turn off (each with a reason):
+module_name_repetitions = "allow" # we decide stutter per crate; see docs/rust/style-and-naming.md
+must_use_candidate = "allow"      # too noisy; we add #[must_use] where it matters
+
+# Restriction lints we opt into:
+unwrap_used = "deny"              # see docs/rust/error-handling.md
+dbg_macro = "deny"
+print_stdout = "warn"             # use tracing; user-facing output lives in one module per binary
+print_stderr = "warn"
+todo = "warn"
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "warn"
+allow_attributes_without_reason = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+debug = "line-tables-only"        # keeps profiles readable; strip separately for distribution

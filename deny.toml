@@ -1,0 +1,25 @@
+# cargo-deny policy, run by `cargo xtask check`. See docs/rust/tooling.md#dependency-hygiene.
+
+[graph]
+all-features = true
+
+[advisories]
+# Every advisory fails the check; ignore one only with an entry that says why.
+yanked = "deny"
+ignore = []
+
+[licenses]
+# Permissive licenses only. Add one only after checking it's compatible with how shoji is
+# distributed.
+allow = ["MIT", "Apache-2.0", "Unicode-3.0"]
+confidence-threshold = 0.9
+# shoji's own crates are unpublished and carry no license field.
+private = { ignore = true }
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

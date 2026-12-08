@@ -1,0 +1,49 @@
+# Performance budgets
+
+> **Use this when:** working on anything in the input, output or rendering path, or claiming a performance improvement.
+
+"Super fast and smooth" is a product requirement, so it gets **numbers**. These budgets
+are **initial targets**. Measure them on the prototype, then revise them here with the
+data. A change that breaks a budget is a bug, even if it's functionally correct.
+
+## Budgets
+
+| What | Budget | How to measure |
+|---|---|---|
+| **Frame time** (app) | Every frame finishes within the display interval: **8.3 ms at 120 Hz**. Main-thread work per frame stays well under that (aim ≤ 2 ms). | Metal System Trace, Animation Hitches instrument, signposts |
+| **Dropped frames while scrolling** | **Zero** during trackpad scrolling of a full scrollback | Animation Hitches instrument |
+| **Daemon hop latency** | The daemon adds **< 1 ms p99** between PTY output and the client receiving it, and between client input and the PTY write | Tracing spans with timestamps |
+| **Input to screen** | Keystroke-to-photon no worse than a fast native GPU terminal running the same program | High-speed camera or the typing-latency tool of choice; compare side by side |
+| **Throughput isolation** | A pane printing as fast as it can (`cat` a huge file, `yes`) must not make **other** panes' input or rendering laggy | Manual test + benchmark with a flood pane and a latency probe pane |
+| **Throughput** | Processing output is comparable to fast GPU terminals | `cat` a large file benchmark |
+| **Idle** | ~0% CPU and **no periodic wakeups** when nothing changes (apart from cursor blink, if enabled) | Activity Monitor energy tab, `powermetrics` |
+| **Reattach** | Opening the app with existing sessions shows the first frame **< 200 ms** after launch | Signposts from launch to first present |
+| **Template startup** | Panes in a template spawn **concurrently**; layout appears immediately while commands start | Tracing |
+| **Memory** | Bounded per pane by the scrollback limit; no growth with time for a steady workload | Allocations instrument, daemon RSS over a long run |
+
+## Rules
+
+### 1. Measure, then claim
+Any change that claims to improve performance includes **before/after numbers** for
+the relevant budget. Any change to a hot path is checked against the budgets.
+
+### 2. Protect the hot paths
+- **Daemon:** PTY read → VT → diff → encode → send. No blocking, no per-byte allocation, no per-client stalls. See [../rust/performance.md](../rust/performance.md).
+- **App:** decode → snapshot → frame build → present. Nothing blocking or allocating per frame. See [../swift/rendering-metal.md](../swift/rendering-metal.md).
+- **Input:** event → bytes → socket → PTY. Never queued behind output.
+
+### 3. Isolate, don't just accelerate
+Most "feels slow" problems are one slow thing blocking a fast one. Prefer designs where
+work for one pane or client **can't** delay another (separate tasks, bounded queues,
+coalescing) over making everything faster.
+
+### 4. Update the numbers
+When measurements show a budget is wrong (too lax or impossible), update this file with
+the data and reasoning. Don't silently ignore it.
+
+## Related
+
+- [../rust/performance.md](../rust/performance.md)
+- [../swift/rendering-metal.md](../swift/rendering-metal.md)
+- [../swift/memory-and-performance.md](../swift/memory-and-performance.md)
+- [observability.md](observability.md)

@@ -1,0 +1,51 @@
+# Glossary
+
+> **Use this when:** naming anything domain-related, in code, the protocol, the CLI, the UI or docs.
+
+**One concept, one name, everywhere.** If a term here doesn't fit what you're building,
+discuss and update the glossary first. Don't invent a synonym. Terms marked
+*(tentative)* may change as the product takes shape.
+
+## Domain
+
+| Term | Meaning | Not to be confused with / don't call it |
+|---|---|---|
+| **Session** | The top-level unit that lives in the daemon: a named set of tabs that persists while the daemon runs. Created ad hoc or from a template. | Not "workspace", "project" or "group". |
+| **Tab** | One page of a session, holding a layout of panes. | Not "window", "page" or "screen". |
+| **Layout** | The tree of splits that arranges a tab's panes. Leaves are panes; inner nodes are splits with a direction and ratio. | Not "grid" (that's cells). |
+| **Split** | An inner layout node dividing space between children, horizontally or vertically. | |
+| **Pane** | One running program in a PTY, with its terminal state and scrollback. The leaf of a layout. | Not "terminal", "shell" or "view". |
+| **Template** | A file describing a session to create: its tabs, layouts, and a pane spec for each pane. | Not "profile", "config" or "preset". |
+| **Pane spec** (`PaneSpec`) | What to run in a pane: command, working directory, environment, restart policy. | |
+| **Workspace** | The app's view of *everything* the daemon has: all sessions. Used for the app's mirror (`WorkspaceStore`) and UI layer (`WorkspaceUI`). | Not a synonym for session. |
+| **Window** *(tentative)* | An app window displaying one session. Purely an app concept; the daemon doesn't know about windows. | Not "tab". |
+| **Focus** | Which pane receives input, per tab. Owned by the daemon so all clients agree. | |
+
+## Terminal
+
+| Term | Meaning |
+|---|---|
+| **PTY** | The pseudo-terminal pair connecting a pane's process to the daemon. "Master" side is the daemon's end. |
+| **VT engine** | The terminal emulator core (libghostty-vt) that turns output bytes into terminal state. |
+| **Screen** | The visible grid of a pane: rows × columns of cells, plus cursor and modes. |
+| **Cell** | One grid position: a grapheme, its attributes and colors. Wide characters occupy two cells. |
+| **Scrollback** | Lines that have scrolled off the top of the screen, kept per pane up to a limit. |
+| **Grid size** (`GridSize`) | A screen's dimensions in rows and columns. Never zero. |
+| **Snapshot** (`ScreenSnapshot`) | An immutable copy of a pane's screen (and nearby scrollback) at a moment, as the app renders it. |
+| **Dirty region** | The rows changed since a client's last update. |
+
+## System
+
+| Term | Meaning |
+|---|---|
+| **Daemon** (`shojid`) | The background process that owns all sessions and processes. |
+| **App** | The macOS GUI client (`shoji.app`). |
+| **CLI** (`shoji`) | The command-line client. |
+| **Client** | Anything connected to the daemon's socket: the app, a CLI invocation, an agent. |
+| **Agent** | An automated client (e.g. an AI coding agent) driving shoji through the CLI or protocol. |
+| **Intent** | A request from the UI to change daemon state ("split pane 3 right"). |
+| **Event** | A notification from the daemon that state changed. |
+| **Attach / detach** | A client starting / stopping its subscription to a session's events. Detaching never affects processes. |
+| **Surface** | The app-side view and renderer that displays one pane. |
+| **Channel** | Which installation a build belongs to: `dev` (builds made while working on shoji) or `release` (the one used day to day). Each channel has its own bundle identity and, once the daemon exists, its own daemon, socket and logs, so dev builds never touch real sessions. See [build.md](../workflow/build.md#5-dev-builds-cant-touch-your-real-sessions). |
+| **Build id** | The version and source revision stamped into every binary of one build, e.g. `0.1.0+3f2a9c1b7d04`. Used to detect a mismatched app and daemon. |

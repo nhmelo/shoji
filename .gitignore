@@ -1,0 +1,16 @@
+# All build output (Cargo, SwiftPM scratch, app bundles). See docs/workflow/build.md.
+/target/
+
+# Pinned build tools installed by `cargo xtask setup`.
+/.tools/
+
+# SwiftPM and Xcode state created when the package is opened in Xcode.
+/app/.build/
+/app/.swiftpm/
+xcuserdata/
+
+.DS_Store
+
+# Plans and decision records are kept locally, never committed.
+/docs/plans/
+/docs/decisions/

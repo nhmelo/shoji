@@ -1,0 +1,87 @@
+# Architecture
+
+> **Use this when:** you need to know which component owns what, how data flows between the daemon, app and clients, or where new code belongs.
+
+> **Status:** planned. This describes the agreed design ([ADR 0001](../decisions/0001-stack.md)).
+> Update it as code lands; if the code and this doc disagree, fix one of them in the same change.
+
+## Components
+
+```
+┌────────────────────────── user's Mac ───────────────────────────┐
+│                                                                 │
+│   shoji.app (Swift)              shoji CLI (Rust)     agents      │
+│   AppKit UI · Metal render      scripts, templates  (via CLI    │
+│        │                             │               or socket) │
+│        └──────────────┬──────────────┴───────────────┘          │
+│                       │ Unix domain socket (shoji protocol)      │
+│                       ▼                                         │
+│   shojid (Rust daemon)                                           │
+│   sessions · tabs · layouts · panes · PTYs · VT state ·         │
+│   scrollback · templates · event bus                            │
+│        │                                                        │
+│        ▼                                                        │
+│   child processes (shells, servers, agents…) in PTYs            │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+| Component | Language | Owns | Never does |
+|---|---|---|---|
+| **shojid** | Rust | Every PTY and child process; terminal state (via libghostty-vt); scrollback; sessions, tabs and layouts; applying templates | Draw pixels; depend on the app running |
+| **shoji.app** | Swift | Windows, rendering, input, the user-facing UI | Own processes or invent state the daemon doesn't know |
+| **shoji CLI** | Rust | Human- and agent-friendly commands over the protocol | Anything the protocol can't do |
+
+## Core truths
+
+These hold everywhere. Code that violates one is a design bug.
+
+1. **The daemon is the source of truth.** Sessions, layouts, panes and screen contents live in `shojid`. The app holds a mirror for display; the CLI holds nothing.
+2. **The app is a client, not a host.** Quitting or crashing the app doesn't affect running processes. Reopening it reattaches to everything as it was.
+3. **Every client is equal.** The app, the CLI and agents use the same protocol. There are no private back doors: anything the app can do, an agent can do through the API. This is what makes shoji agent-friendly.
+4. **Templates are applied by the daemon.** `shoji up <template>` works with no app running. The app shows the result.
+5. **Closing is killing.** Closing a pane, tab or session from any client terminates its processes. "Quit app" and "quit app and end all sessions" are different, explicit actions.
+6. **The daemon must not die.** It holds every process the user cares about. Its code is held to the strictest error, concurrency and `unsafe` rules (see [../rust/error-handling.md](../rust/error-handling.md#daemon-resilience)).
+7. **Logout or reboot ends everything.** macOS kills the daemon on logout. Templates are the restore mechanism after reboot.
+
+## Data flow
+
+**Output (program → screen):**
+```
+child writes ─► PTY ─► shojid reads in chunks ─► libghostty-vt updates terminal state
+   ─► dirty regions coalesced per client ─► encoded snapshot/diff ─► socket
+   ─► app decodes off main thread ─► ScreenSnapshot ─► Metal renderer at next display frame
+```
+
+**Input (keyboard → program):**
+```
+NSEvent / NSTextInputClient ─► app encodes terminal input bytes ─► socket ─► shojid ─► PTY write
+```
+
+**Control (any client → daemon):**
+```
+intent / CLI command / agent call ─► request ─► shojid applies ─► reply + events to all subscribed clients
+```
+
+## Where code goes
+
+| Concern | Location |
+|---|---|
+| Wire messages, framing, versions | `shoji-protocol` (Rust); generated `ShojiProtocol` (Swift). See [ipc-protocol.md](ipc-protocol.md) |
+| Process/PTY management, session state | `shoji-daemon` |
+| Terminal emulation | `shoji-vt` (wrapping libghostty) |
+| Template format | `shoji-template` |
+| App's mirror of daemon state, layout and focus logic | `WorkspaceModel` |
+| Drawing | `TerminalRendering` |
+| Windows, views, input, menus | `WorkspaceUI` |
+
+Details: [../rust/modules-and-crates.md](../rust/modules-and-crates.md), [../swift/modules-and-packages.md](../swift/modules-and-packages.md).
+
+## Cross-cutting docs
+
+| Doc | Covers |
+|---|---|
+| [glossary.md](glossary.md) | The canonical names for every domain concept |
+| [ipc-protocol.md](ipc-protocol.md) | Rules for the protocol between daemon and clients |
+| [performance-budgets.md](performance-budgets.md) | Latency, frame and throughput targets |
+| [observability.md](observability.md) | Logging, tracing, signposts |
+| [security-and-privacy.md](security-and-privacy.md) | Socket access, sensitive data, untrusted terminal output |

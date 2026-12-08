@@ -1,0 +1,267 @@
+//! Build, test and check tasks for shoji, behind `cargo xtask`.
+//!
+//! [`Workspace`] is the entry point: each task is one method on it. Tasks resolve the
+//! pinned toolchain first and stop with [`Error::Prerequisites`] if anything is missing,
+//! so a build never fails halfway for a reason `cargo xtask doctor` could have named.
+//!
+//! The rules this crate implements are written down in `docs/workflow/build.md`.
+
+mod build_id;
+mod bundle;
+mod error;
+mod output;
+mod process;
+mod toolchain;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+pub use build_id::{Channel, Profile};
+pub use error::Error;
+pub use output::report_failure;
+
+use build_id::BuildId;
+use bundle::BundleSpec;
+use process::Invocation;
+use toolchain::{CargoTool, Toolchain};
+
+/// What to build: which installation the build belongs to, and how to optimize it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BuildOptions {
+    /// The installation the build belongs to.
+    pub channel: Channel,
+    /// The compiler optimization profile.
+    pub profile: Profile,
+}
+
+/// The shoji repository, and every task that can be run on it.
+pub struct Workspace {
+    root: PathBuf,
+}
+
+impl Workspace {
+    /// Returns the workspace this `xtask` binary was built from.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the `xtask` crate has been moved out of the workspace root.
+    pub fn locate() -> Self {
+        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let root = manifest_dir
+            .parent()
+            .expect("the xtask crate lives one level below the workspace root");
+        Self {
+            root: root.to_path_buf(),
+        }
+    }
+
+    /// Checks every prerequisite and prints a report, with a fix for each problem.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Prerequisites`] if any check failed.
+    pub fn doctor(&self) -> Result<(), Error> {
+        let diagnosis = Toolchain::diagnose(&self.root);
+        output::diagnosis(&diagnosis);
+        if diagnosis.is_healthy() {
+            Ok(())
+        } else {
+            Err(Error::Prerequisites)
+        }
+    }
+
+    /// Installs the pinned build tools into `.tools/`, skipping any already installed.
+    ///
+    /// Xcode is the one prerequisite this can't install; `doctor` explains how.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if an installation fails.
+    pub fn setup(&self) -> Result<(), Error> {
+        toolchain::install_pinned_tools(&self.root)?;
+        self.doctor()
+    }
+
+    /// Builds the app bundle and returns its path.
+    ///
+    /// The bundle is assembled next to its final location and moved into place only
+    /// once it's complete and signed, so a failed build never leaves a broken bundle.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a prerequisite is missing or any build step fails.
+    pub fn build(&self, options: BuildOptions) -> Result<PathBuf, Error> {
+        let toolchain = Toolchain::resolve(&self.root)?;
+        self.build_bundle(&toolchain, options)
+    }
+
+    /// Builds the app bundle, then launches it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the build fails or the app can't be opened.
+    pub fn run(&self, options: BuildOptions) -> Result<(), Error> {
+        let bundle = self.build(options)?;
+        Invocation::new("open").arg(&bundle).run()
+    }
+
+    /// Runs every Rust and Swift test.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a prerequisite is missing or any test fails.
+    pub fn test(&self) -> Result<(), Error> {
+        let toolchain = Toolchain::resolve(&self.root)?;
+        self.run_tests(&toolchain)
+    }
+
+    /// Runs every check in the definition of done, fastest first.
+    ///
+    /// This is exactly what CI runs.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error at the first check that fails.
+    pub fn check(&self) -> Result<(), Error> {
+        let toolchain = Toolchain::resolve(&self.root)?;
+
+        output::step("Checking formatting");
+        self.cargo().args(["fmt", "--all", "--check"]).run()?;
+        toolchain
+            .xcrun("swift")
+            .args(["format", "lint", "--strict", "--recursive"])
+            .args(self.swift_sources())
+            .run()?;
+
+        output::step("Linting Rust");
+        self.cargo()
+            .args(["clippy", "--workspace", "--all-targets", "--all-features"])
+            .args(["--locked", "--", "-D", "warnings"])
+            .run()?;
+
+        output::step("Checking dependencies");
+        toolchain
+            .cargo_tool(CargoTool::Deny)
+            .args(["--workspace", "check"])
+            .current_dir(&self.root)
+            .run()?;
+
+        self.run_tests(&toolchain)?;
+
+        let options = BuildOptions {
+            channel: Channel::Dev,
+            profile: Profile::Debug,
+        };
+        self.build_bundle(&toolchain, options)?;
+        output::success("All checks passed");
+        Ok(())
+    }
+
+    /// Builds, assembles and signs the bundle for `options` with a verified toolchain.
+    fn build_bundle(&self, toolchain: &Toolchain, options: BuildOptions) -> Result<PathBuf, Error> {
+        let build_id = BuildId::read(&self.root)?;
+        output::step(&format!("Building shoji {build_id} ({options})"));
+
+        let app_executable = self.build_swift_app(toolchain, options.profile)?;
+        let spec = BundleSpec {
+            channel: options.channel,
+            build_id,
+            app_executable,
+        };
+        let bundle = bundle::assemble(&spec, &self.bundle_dir(options))?;
+        output::success(&format!("Built {}", bundle.display()));
+        Ok(bundle)
+    }
+
+    /// Removes all build output: Cargo's, SwiftPM's and the app bundles.
+    ///
+    /// The pinned tools in `.tools/` are kept.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the build directory can't be removed.
+    pub fn clean(&self) -> Result<(), Error> {
+        output::step("Removing build output");
+        self.cargo().arg("clean").run()
+    }
+
+    fn run_tests(&self, toolchain: &Toolchain) -> Result<(), Error> {
+        output::step("Testing Rust");
+        toolchain
+            .cargo_tool(CargoTool::Nextest)
+            .args(["run", "--workspace", "--locked"])
+            .current_dir(&self.root)
+            .run()?;
+        self.cargo()
+            .args(["test", "--doc", "--workspace", "--locked"])
+            .run()?;
+
+        output::step("Testing Swift");
+        toolchain
+            .xcrun("swift")
+            .arg("test")
+            .args(self.swift_package_args(Profile::Debug))
+            .run()
+    }
+
+    /// Builds the Swift app executable and returns its path.
+    fn build_swift_app(&self, toolchain: &Toolchain, profile: Profile) -> Result<PathBuf, Error> {
+        const PRODUCT: &str = "ShojiApp";
+        toolchain
+            .xcrun("swift")
+            .args(["build", "--product", PRODUCT])
+            .args(self.swift_package_args(profile))
+            .run()?;
+        let bin_dir = toolchain
+            .xcrun("swift")
+            .args(["build", "--show-bin-path"])
+            .args(self.swift_package_args(profile))
+            .read()?;
+        Ok(PathBuf::from(bin_dir).join(PRODUCT))
+    }
+
+    /// Arguments that point SwiftPM at the app package and keep its output under `target/`.
+    fn swift_package_args(&self, profile: Profile) -> Vec<String> {
+        let configuration = match profile {
+            Profile::Debug => "debug",
+            Profile::Release => "release",
+        };
+        vec![
+            "--package-path".into(),
+            self.root.join("app").display().to_string(),
+            "--scratch-path".into(),
+            self.root.join("target/swift").display().to_string(),
+            "--configuration".into(),
+            configuration.into(),
+        ]
+    }
+
+    /// The Swift files and folders that formatting covers.
+    fn swift_sources(&self) -> Vec<PathBuf> {
+        ["app/Package.swift", "app/Sources", "app/Tests"]
+            .iter()
+            .map(|path| self.root.join(path))
+            .collect()
+    }
+
+    fn bundle_dir(&self, options: BuildOptions) -> PathBuf {
+        self.root
+            .join("target/bundle")
+            .join(format!("{}-{}", options.channel, options.profile))
+    }
+
+    /// The `cargo` that is running this task, so nested builds use the pinned toolchain.
+    fn cargo(&self) -> Invocation {
+        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+        Invocation::new(cargo).current_dir(&self.root)
+    }
+}
+
+/// Creates `dir` and any missing parents.
+fn create_dir_all(dir: &Path) -> Result<(), Error> {
+    fs::create_dir_all(dir).map_err(|source| Error::Io {
+        action: "creating",
+        path: dir.to_path_buf(),
+        source,
+    })
+}
