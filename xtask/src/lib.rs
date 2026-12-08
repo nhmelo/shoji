@@ -8,10 +8,12 @@
 
 mod build_id;
 mod bundle;
+mod codegen;
 mod error;
 mod output;
 mod process;
 mod toolchain;
+mod vendored;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -23,7 +25,7 @@ pub use output::report_failure;
 use build_id::BuildId;
 use bundle::BundleSpec;
 use process::Invocation;
-use toolchain::{CargoTool, Toolchain};
+use toolchain::{CargoTool, SANITIZER_TOOLCHAIN, Toolchain};
 
 /// What to build: which installation the build belongs to, and how to optimize it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,6 +84,16 @@ impl Workspace {
         self.doctor()
     }
 
+    /// Regenerates every committed generated file, such as the libghostty bindings.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a prerequisite is missing or a generator fails.
+    pub fn codegen(&self) -> Result<(), Error> {
+        let toolchain = Toolchain::resolve(&self.root)?;
+        codegen::regenerate(&toolchain, &self.root)
+    }
+
     /// Builds the app bundle and returns its path.
     ///
     /// The bundle is assembled next to its final location and moved into place only
@@ -115,6 +127,30 @@ impl Workspace {
         self.run_tests(&toolchain)
     }
 
+    /// Runs every Rust test under AddressSanitizer, with the pinned nightly toolchain.
+    ///
+    /// Slower than `test`, so it isn't part of `check`. Run it for any change to `unsafe`
+    /// code or FFI (docs/rust/unsafe-and-ffi.md).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a prerequisite is missing or any test fails.
+    pub fn sanitize(&self) -> Result<(), Error> {
+        Toolchain::resolve(&self.root)?;
+        output::step("Testing Rust under AddressSanitizer");
+        Invocation::new("rustup")
+            .args(["run", SANITIZER_TOOLCHAIN, "cargo", "test", "--workspace", "--locked"])
+            // An explicit target keeps the sanitizer flags off build scripts and proc macros.
+            .args(["--target", "aarch64-apple-darwin", "--target-dir"])
+            .arg(self.root.join("target/asan"))
+            .env("RUSTFLAGS", "-Zsanitizer=address")
+            .env("RUSTDOCFLAGS", "-Zsanitizer=address")
+            .current_dir(&self.root)
+            .run()?;
+        output::success("No memory errors found");
+        Ok(())
+    }
+
     /// Runs every check in the definition of done, fastest first.
     ///
     /// This is exactly what CI runs.
@@ -132,6 +168,9 @@ impl Workspace {
             .args(["format", "lint", "--strict", "--recursive"])
             .args(self.swift_sources())
             .run()?;
+
+        output::step("Checking generated code is up to date");
+        codegen::verify(&toolchain, &self.root)?;
 
         output::step("Linting Rust");
         self.cargo()
@@ -254,6 +293,18 @@ impl Workspace {
     fn cargo(&self) -> Invocation {
         let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
         Invocation::new(cargo).current_dir(&self.root)
+    }
+}
+
+/// Removes `dir` and everything in it, if it exists.
+fn remove_dir_if_present(dir: &Path) -> Result<(), Error> {
+    match fs::remove_dir_all(dir) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(Error::Io {
+            action: "removing",
+            path: dir.to_path_buf(),
+            source: error,
+        }),
+        _ => Ok(()),
     }
 }
 

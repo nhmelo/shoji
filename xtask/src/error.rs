@@ -41,6 +41,24 @@ pub enum Error {
         detail: String,
     },
 
+    /// A download isn't the pinned file: its checksum differs from the pinned one.
+    #[error("{url} has SHA-256 {actual}, but {expected} is pinned")]
+    ChecksumMismatch {
+        /// Where it was downloaded from.
+        url: String,
+        /// The pinned checksum.
+        expected: String,
+        /// The checksum of what was downloaded.
+        actual: String,
+    },
+
+    /// A generated file differs from what its generator produces now.
+    #[error("{} is out of date; run `cargo xtask codegen`", path.display())]
+    StaleGeneratedCode {
+        /// The committed file.
+        path: PathBuf,
+    },
+
     /// A file system operation failed.
     #[error("{action} {}", path.display())]
     Io {

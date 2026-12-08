@@ -32,9 +32,15 @@ the change description, with the reason.
 ```bash
 cargo xtask check
 ```
-It runs, in order: `cargo fmt --check` and `swift format lint --strict`; clippy with
+It runs, in order: `cargo fmt --check` and `swift format lint --strict`; a check that
+committed [generated code](build.md#generated-code) is up to date; clippy with
 `-D warnings`; `cargo deny check`; `cargo nextest run` and doc tests; `swift test`; and a
 full app bundle build. CI runs exactly this. See [build.md](build.md).
+
+Changes to `unsafe` or FFI code also need a clean run of:
+```bash
+cargo xtask sanitize
+```
 
 ### Performance
 - [ ] Changes on a hot path were checked against [performance budgets](../architecture/performance-budgets.md).

@@ -2,14 +2,20 @@
 //! versions.
 //!
 //! The Rust toolchain is pinned by `rust-toolchain.toml` and enforced by rustup, so it
-//! isn't checked here. Everything else is: Xcode (which can't be installed for the
-//! user) and the Cargo tools that `cargo xtask setup` installs into `.tools/`.
+//! isn't checked here. Everything else is: the host, Xcode (which can't be installed for
+//! the user), and everything `cargo xtask setup` installs: the Cargo tools in `.tools/bin`,
+//! the [`Vendored`] downloads, and the nightly toolchain used for sanitizer runs.
 
 use std::path::{Path, PathBuf};
 
 use crate::Error;
 use crate::output;
 use crate::process::Invocation;
+use crate::vendored::{Installed, Vendored};
+
+/// The nightly Rust used only by `cargo xtask sanitize`, because sanitizers are unstable.
+/// Bump deliberately, in its own change.
+pub(crate) const SANITIZER_TOOLCHAIN: &str = "nightly-2026-12-01";
 
 /// The oldest Xcode the build supports.
 ///
@@ -20,23 +26,35 @@ const MIN_XCODE: XcodeVersion = XcodeVersion {
     minor: 0,
 };
 
-/// Cargo subcommands the build runs, each installed at an exact version into `.tools/`.
+/// Tools built from crates.io, each installed at an exact version into `.tools/bin`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CargoTool {
     /// Runs Rust tests, each in its own process.
     Nextest,
     /// Checks dependency licenses, advisories and sources.
     Deny,
+    /// Generates the libghostty bindings in `shoji-vt-sys`.
+    Bindgen,
 }
 
 impl CargoTool {
-    const ALL: [Self; 2] = [Self::Nextest, Self::Deny];
+    const ALL: [Self; 3] = [Self::Nextest, Self::Deny, Self::Bindgen];
 
-    /// The crate that provides the tool, which is also its binary name.
+    /// The crate that provides the tool.
     fn package(self) -> &'static str {
         match self {
             Self::Nextest => "cargo-nextest",
             Self::Deny => "cargo-deny",
+            Self::Bindgen => "bindgen-cli",
+        }
+    }
+
+    /// The installed binary's name, which is also the first word of its `--version` report.
+    fn binary(self) -> &'static str {
+        match self {
+            Self::Nextest => "cargo-nextest",
+            Self::Deny => "cargo-deny",
+            Self::Bindgen => "bindgen",
         }
     }
 
@@ -45,14 +63,17 @@ impl CargoTool {
         match self {
             Self::Nextest => "0.9.152",
             Self::Deny => "0.22.3",
+            Self::Bindgen => "0.73.2",
         }
     }
 
-    /// The subcommand name the binary expects first when it isn't launched through `cargo`.
-    fn subcommand(self) -> &'static str {
+    /// For Cargo subcommands, the subcommand name the binary expects first when it isn't
+    /// launched through `cargo`.
+    fn subcommand(self) -> Option<&'static str> {
         match self {
-            Self::Nextest => "nextest",
-            Self::Deny => "deny",
+            Self::Nextest => Some("nextest"),
+            Self::Deny => Some("deny"),
+            Self::Bindgen => None,
         }
     }
 }
@@ -61,24 +82,35 @@ impl CargoTool {
 pub(crate) struct Toolchain {
     /// The active Xcode's `Contents/Developer` directory.
     developer_dir: PathBuf,
-    /// Where the pinned Cargo tools are installed.
-    tools_bin: PathBuf,
+    /// That Xcode's macOS SDK. Set explicitly because `xcrun` can otherwise pick the
+    /// Command Line Tools SDK even when Xcode is selected.
+    sdk_path: PathBuf,
+    /// The `.tools/` directory holding everything `setup` installs.
+    tools_dir: PathBuf,
 }
 
 impl Toolchain {
     /// Checks every prerequisite of the workspace at `root`.
     pub(crate) fn diagnose(root: &Path) -> Diagnosis {
+        let mut checks = vec![check_host()];
         let (xcode, developer_dir) = check_xcode();
-        let mut checks = vec![xcode];
+        checks.push(xcode);
         if let Some(dir) = &developer_dir {
             checks.push(check_swift_format(dir));
+            checks.push(check_metal(dir));
         }
-        let tools_bin = tools_bin(root);
+        let tools_dir = tools_dir(root);
         checks.extend(
             CargoTool::ALL
                 .iter()
-                .map(|&tool| check_cargo_tool(&tools_bin, tool)),
+                .map(|&tool| check_cargo_tool(&tools_dir, tool)),
         );
+        checks.extend(
+            Vendored::ALL
+                .iter()
+                .map(|&vendored| check_vendored(&tools_dir, vendored)),
+        );
+        checks.push(check_sanitizer_toolchain());
         Diagnosis {
             checks,
             developer_dir,
@@ -100,34 +132,81 @@ impl Toolchain {
         let developer_dir = diagnosis
             .developer_dir
             .expect("a healthy diagnosis has found Xcode's developer directory");
+        let sdk_path = Invocation::new("xcrun")
+            .env("DEVELOPER_DIR", &developer_dir)
+            .args(["--sdk", "macosx", "--show-sdk-path"])
+            .read()?
+            .into();
         Ok(Self {
             developer_dir,
-            tools_bin: tools_bin(root),
+            sdk_path,
+            tools_dir: tools_dir(root),
         })
     }
 
-    /// Prepares to run an Xcode tool (`swift`, `metal`, …) from the verified Xcode,
-    /// whatever `xcode-select` currently points at.
+    /// Prepares to run an Xcode tool (`swift`, `metal`, …) from the verified Xcode and its
+    /// macOS SDK, whatever `xcode-select` currently points at.
     pub(crate) fn xcrun(&self, tool: &str) -> Invocation {
         Invocation::new("xcrun")
             .env("DEVELOPER_DIR", &self.developer_dir)
+            .env("SDKROOT", &self.sdk_path)
             .arg(tool)
     }
 
-    /// Prepares to run a pinned Cargo tool.
+    /// The verified Xcode's macOS SDK.
+    pub(crate) fn sdk_path(&self) -> &Path {
+        &self.sdk_path
+    }
+
+    /// Prepares to run a pinned Cargo tool. Bindgen gets the verified Xcode's libclang.
     pub(crate) fn cargo_tool(&self, tool: CargoTool) -> Invocation {
-        Invocation::new(self.tools_bin.join(tool.package())).arg(tool.subcommand())
+        let invocation = Invocation::new(tools_bin(&self.tools_dir).join(tool.binary()));
+        match tool {
+            CargoTool::Bindgen => invocation.env("LIBCLANG_PATH", self.libclang_dir()),
+            CargoTool::Nextest | CargoTool::Deny => invocation,
+        }
+        .args(tool.subcommand())
+    }
+
+    /// The directory a [`Vendored`] download is unpacked into.
+    pub(crate) fn vendored_dir(&self, vendored: Vendored) -> PathBuf {
+        vendored.install_dir(&self.tools_dir)
+    }
+
+    fn libclang_dir(&self) -> PathBuf {
+        self.developer_dir
+            .join("Toolchains/XcodeDefault.xctoolchain/usr/lib")
     }
 }
 
-/// Installs every pinned Cargo tool that is missing or at the wrong version.
+/// Installs everything pinned that is missing or at the wrong version: the Cargo tools,
+/// the [`Vendored`] downloads, and the sanitizer toolchain.
 ///
 /// # Errors
 ///
-/// Returns an error if `cargo install` fails.
+/// Returns an error if any installation fails.
 pub(crate) fn install_pinned_tools(root: &Path) -> Result<(), Error> {
-    let tools_root = root.join(".tools");
-    let tools_bin = tools_bin(root);
+    let tools_dir = tools_dir(root);
+    install_cargo_tools(root, &tools_dir)?;
+    for vendored in Vendored::ALL {
+        if vendored.installed(&tools_dir) != Installed::Pinned {
+            vendored.install(&tools_dir)?;
+        }
+    }
+    if !sanitizer_toolchain_installed() {
+        output::step(&format!("Installing Rust {SANITIZER_TOOLCHAIN}"));
+        Invocation::new("rustup")
+            .args(["toolchain", "install", SANITIZER_TOOLCHAIN])
+            .args(["--profile", "minimal"])
+            // Installing a toolchain must not update rustup itself behind the user's back.
+            .arg("--no-self-update")
+            .run()?;
+    }
+    Ok(())
+}
+
+fn install_cargo_tools(root: &Path, tools_dir: &Path) -> Result<(), Error> {
+    let tools_bin = tools_bin(tools_dir);
     for tool in CargoTool::ALL {
         if installed_version(&tools_bin, tool).as_deref() == Some(tool.version()) {
             continue;
@@ -145,7 +224,7 @@ pub(crate) fn install_pinned_tools(root: &Path) -> Result<(), Error> {
             .current_dir(root)
             .env("PATH", path)
             .args(["install", "--locked", "--force", "--root"])
-            .arg(&tools_root)
+            .arg(tools_dir)
             .args(["--version", &format!("={}", tool.version()), tool.package()])
             .run()?;
     }
@@ -220,6 +299,21 @@ impl XcodeVersion {
     }
 }
 
+/// Checks that the host is one the build supports. The pinned Zig is the Apple silicon
+/// build, and milestone 1 doesn't build for Intel Macs.
+fn check_host() -> Check {
+    const NAME: &str = "Mac";
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        Check::ok(NAME, "Apple silicon".into())
+    } else {
+        Check::problem(
+            NAME,
+            std::env::consts::ARCH.into(),
+            "shoji builds only on Apple silicon Macs for now",
+        )
+    }
+}
+
 /// Checks that a full Xcode (not just the Command Line Tools) of a supported version is
 /// active, and returns its developer directory if so.
 fn check_xcode() -> (Check, Option<PathBuf>) {
@@ -288,46 +382,97 @@ fn check_swift_format(developer_dir: &Path) -> Check {
     }
 }
 
-fn check_cargo_tool(tools_bin: &Path, tool: CargoTool) -> Check {
-    match installed_version(tools_bin, tool) {
-        Some(version) if version == tool.version() => Check::ok(tool.package(), version),
-        Some(version) => Check::problem(
-            tool.package(),
-            format!("{version}, but {} is pinned", tool.version()),
-            "run `cargo xtask setup`",
-        ),
-        None => Check::problem(
-            tool.package(),
+/// Checks that Xcode's Metal toolchain (a separate download since Xcode 26) works.
+fn check_metal(developer_dir: &Path) -> Check {
+    const NAME: &str = "Metal toolchain";
+    let version = Invocation::new("xcrun")
+        .env("DEVELOPER_DIR", developer_dir)
+        .args(["metal", "--version"])
+        .read();
+    match version {
+        Ok(report) => Check::ok(NAME, report.lines().next().unwrap_or_default().into()),
+        Err(_) => Check::problem(
+            NAME,
             "not installed".into(),
-            "run `cargo xtask setup`",
+            "run `xcodebuild -downloadComponent MetalToolchain`",
         ),
     }
+}
+
+const SETUP_FIX: &str = "run `cargo xtask setup`";
+
+fn check_cargo_tool(tools_dir: &Path, tool: CargoTool) -> Check {
+    match installed_version(&tools_bin(tools_dir), tool) {
+        Some(version) if version == tool.version() => Check::ok(tool.binary(), version),
+        Some(version) => Check::problem(
+            tool.binary(),
+            format!("{version}, but {} is pinned", tool.version()),
+            SETUP_FIX,
+        ),
+        None => Check::problem(tool.binary(), "not installed".into(), SETUP_FIX),
+    }
+}
+
+fn check_vendored(tools_dir: &Path, vendored: Vendored) -> Check {
+    match vendored.installed(tools_dir) {
+        Installed::Pinned => Check::ok(vendored.name(), vendored.version().into()),
+        Installed::Other(version) => Check::problem(
+            vendored.name(),
+            format!("{version}, but {} is pinned", vendored.version()),
+            SETUP_FIX,
+        ),
+        Installed::Missing => Check::problem(vendored.name(), "not installed".into(), SETUP_FIX),
+    }
+}
+
+fn check_sanitizer_toolchain() -> Check {
+    const NAME: &str = "Rust (sanitizers)";
+    if sanitizer_toolchain_installed() {
+        Check::ok(NAME, SANITIZER_TOOLCHAIN.into())
+    } else {
+        Check::problem(NAME, "not installed".into(), SETUP_FIX)
+    }
+}
+
+fn sanitizer_toolchain_installed() -> bool {
+    Invocation::new("rustup")
+        .args(["toolchain", "list"])
+        .read()
+        .is_ok_and(|list| {
+            list.lines()
+                .any(|line| line.starts_with(SANITIZER_TOOLCHAIN))
+        })
 }
 
 /// The version of `tool` installed in `tools_bin`, if it's installed and runs.
 fn installed_version(tools_bin: &Path, tool: CargoTool) -> Option<String> {
-    let binary = tools_bin.join(tool.package());
+    let binary = tools_bin.join(tool.binary());
     if !binary.is_file() {
         return None;
     }
     let report = Invocation::new(binary)
-        .args([tool.subcommand(), "--version"])
+        .args(tool.subcommand())
+        .arg("--version")
         .read()
         .ok()?;
-    parse_tool_version(&report, tool.package())
+    parse_tool_version(&report, tool.binary())
 }
 
 /// Extracts the version from a report like `cargo-nextest 0.9.152 (8a1c… 2026-11-13)`.
-fn parse_tool_version(report: &str, package: &str) -> Option<String> {
+fn parse_tool_version(report: &str, binary: &str) -> Option<String> {
     let mut words = report.split_whitespace();
-    if words.next()? != package {
+    if words.next()? != binary {
         return None;
     }
     words.next().map(str::to_owned)
 }
 
-fn tools_bin(root: &Path) -> PathBuf {
-    root.join(".tools/bin")
+fn tools_dir(root: &Path) -> PathBuf {
+    root.join(".tools")
+}
+
+fn tools_bin(tools_dir: &Path) -> PathBuf {
+    tools_dir.join("bin")
 }
 
 #[cfg(test)]

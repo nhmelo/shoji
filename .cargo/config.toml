@@ -1,3 +1,11 @@
 [alias]
 # The single entry point for every build task. See docs/workflow/build.md.
 xtask = "run --locked --quiet --package xtask --"
+
+[env]
+# Where `cargo xtask setup` installs pinned tools and sources. shoji-vt-sys/build.rs finds
+# Zig and libghostty here. See docs/workflow/build.md#tools-layout.
+SHOJI_TOOLS_DIR = { value = ".tools", relative = true }
+# The oldest macOS shoji runs on (ADR 0004). rustc, libghostty's Zig build and the app
+# bundle's Info.plist all take it from here. Must match `platforms` in app/Package.swift.
+MACOSX_DEPLOYMENT_TARGET = { value = "26.0", force = true }

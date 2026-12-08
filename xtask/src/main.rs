@@ -26,8 +26,12 @@ enum Task {
     Build(BuildArgs),
     /// Builds the app bundle, then launches it.
     Run(BuildArgs),
+    /// Regenerates committed generated code, such as the libghostty bindings.
+    Codegen,
     /// Runs every Rust and Swift test.
     Test,
+    /// Runs every Rust test under AddressSanitizer (for changes to unsafe code).
+    Sanitize,
     /// Runs everything in the definition of done: formatting, lints, tests and a build.
     Check,
     /// Removes all build output.
@@ -66,7 +70,9 @@ fn main() -> ExitCode {
         Task::Setup => workspace.setup(),
         Task::Build(args) => workspace.build(args.options()).map(|_| ()),
         Task::Run(args) => workspace.run(args.options()),
+        Task::Codegen => workspace.codegen(),
         Task::Test => workspace.test(),
+        Task::Sanitize => workspace.sanitize(),
         Task::Check => workspace.check(),
         Task::Clean => workspace.clean(),
     };

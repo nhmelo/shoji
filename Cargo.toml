@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["xtask"]
+members = ["crates/*", "xtask"]
 
 [workspace.package]
 version = "0.1.0"
@@ -16,6 +16,7 @@ clap = { version = "4.6.10", default-features = false, features = [
     "usage",
     "error-context",
 ] }
+sha2 = "0.11.3"
 thiserror = "2.0.21"
 
 [workspace.lints.rust]

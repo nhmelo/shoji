@@ -16,14 +16,14 @@ use std::path::{Path, PathBuf};
 
 use crate::build_id::{BuildId, Channel};
 use crate::process::Invocation;
-use crate::{Error, create_dir_all};
+use crate::{Error, create_dir_all, remove_dir_if_present};
 
 /// The bundle identifier of the release channel. The dev channel appends `.dev`, so
 /// the two installations never share preferences or Launch Services registrations.
 const BUNDLE_IDENTIFIER: &str = "io.shoji.app";
 
-/// The oldest macOS the app runs on (ADR 0004). Must match `platforms` in `app/Package.swift`.
-const MINIMUM_MACOS: &str = "26.0";
+/// The oldest macOS the app runs on (ADR 0004), set once in `.cargo/config.toml`.
+const MINIMUM_MACOS: &str = env!("MACOSX_DEPLOYMENT_TARGET");
 
 /// The name of the app's executable inside `Contents/MacOS`.
 const EXECUTABLE: &str = "shoji";
@@ -163,17 +163,6 @@ pub(crate) fn assemble(spec: &BundleSpec, out_dir: &Path) -> Result<PathBuf, Err
         .arg(&bundle)
         .run()?;
     Ok(bundle)
-}
-
-fn remove_dir_if_present(dir: &Path) -> Result<(), Error> {
-    match fs::remove_dir_all(dir) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(Error::Io {
-            action: "removing",
-            path: dir.to_path_buf(),
-            source: error,
-        }),
-        _ => Ok(()),
-    }
 }
 
 /// Escapes the characters XML gives meaning to.

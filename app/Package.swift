@@ -19,7 +19,7 @@ let uiSettings: [SwiftSetting] = engineSettings + [.defaultIsolation(MainActor.s
 
 let package = Package(
     name: "Shoji",
-    // Must match MINIMUM_MACOS in xtask/src/bundle.rs (ADR 0004).
+    // Must match MACOSX_DEPLOYMENT_TARGET in .cargo/config.toml (ADR 0004).
     platforms: [.macOS(.v26)],
     products: [
         .executable(name: "ShojiApp", targets: ["ShojiApp"])

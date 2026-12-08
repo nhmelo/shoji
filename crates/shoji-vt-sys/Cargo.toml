@@ -1,0 +1,12 @@
+[package]
+name = "shoji-vt-sys"
+description = "Raw bindings to libghostty-vt, built from the pinned source. No logic: use shoji-vt."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+links = "ghostty-vt"
+build = "build.rs"
+
+[lints]
+workspace = true

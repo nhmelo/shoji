@@ -61,7 +61,7 @@ allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 
 # Product names that are written without backticks in docs. ".." keeps clippy's defaults.
-doc-valid-idents = ["SwiftPM", "AppKit", "libghostty", ".."]
+doc-valid-idents = ["SwiftPM", "AppKit", "AddressSanitizer", "libghostty", ".."]
 ```
 
 ## Silencing a lint

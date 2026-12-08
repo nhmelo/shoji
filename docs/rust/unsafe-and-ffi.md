@@ -15,7 +15,7 @@ Only these crates/modules may contain `unsafe` (update this list when it changes
 
 | Location | Why |
 |---|---|
-| `shoji-vt-sys` | Raw bindings to libghostty (generated, no logic) |
+| `shoji-vt-sys` | Raw bindings to libghostty (generated, no logic); its link tests call the C API directly |
 | `shoji-vt` | Safe wrapper over `shoji-vt-sys` |
 | `shoji-daemon::pty` | PTY allocation, `fork`/`exec`-level process setup, terminal ioctls |
 
@@ -76,7 +76,7 @@ documentation guarantees it, and cite that guarantee in a `// SAFETY:` comment o
 
 ### 9. Test unsafe code harder
 - Pure-Rust unsafe: run tests under **Miri** (`cargo +nightly miri test -p <crate>`).
-- FFI code: run tests with **AddressSanitizer** periodically (nightly `-Zsanitizer=address`).
+- FFI code: run tests under **AddressSanitizer** with `cargo xtask sanitize` (the pinned nightly, `-Zsanitizer=address`) for every change to it.
 - Fuzz anything that feeds external bytes into C (see [testing.md](testing.md#fuzzing)).
 
 ## Red flags

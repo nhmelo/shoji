@@ -11,7 +11,7 @@ gives it real code, never as an empty placeholder. Product crates live in `crate
 | Crate | Status | Kind | Owns | Depends on |
 |---|---|---|---|---|
 | `shoji-protocol` | planned (W3) | lib | Wire message types, framing, versioning | — |
-| `shoji-vt-sys` | planned (W1) | lib | Raw libghostty bindings | — |
+| `shoji-vt-sys` | exists | lib | Raw libghostty bindings, generated; builds and links libghostty ([ADR 0005](../decisions/0005-libghostty-integration.md)) | — |
 | `shoji-vt` | planned (W2) | lib | Safe terminal-state API over libghostty | `shoji-vt-sys` |
 | `shoji-template` | later milestone | lib | Template file format → `SessionSpec` | — |
 | `shoji-daemon` | planned (W4) | lib + bin (`shojid`) | Sessions, panes, PTYs, scrollback, client connections | `shoji-protocol`, `shoji-vt`, `shoji-template` |
