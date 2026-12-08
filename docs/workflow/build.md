@@ -111,9 +111,10 @@ held to the same standards as the rest of the Rust code.
 
 ### 2. Every output goes under `target/`
 Cargo's output (including libghostty's Zig build, inside Cargo's `OUT_DIR`), SwiftPM's
-scratch directory (`target/swift`), app bundles (`target/bundle`), sanitizer builds
-(`target/asan`), fuzzing builds, corpora and crashes (`target/fuzz`) and codegen checks
-(`target/codegen`). `cargo xtask clean` really resets
+scratch directory (`target/swift`), the shader library (`target/shaders`), app bundles
+(`target/bundle`), sanitizer builds (`target/asan`), fuzzing builds, corpora and crashes
+(`target/fuzz`), codegen checks (`target/codegen`) and renderings from failed
+reference-image tests (`target/render-tests`). `cargo xtask clean` really resets
 the build. Only `setup` writes elsewhere: `.tools/`, and the sanitizer nightly, which
 rustup keeps in its own home.
 
@@ -149,13 +150,22 @@ signing, the hardened runtime and notarization come later and slot into the same
 
 ```
 shoji.app/Contents/
-  Info.plist     identity, version, build id, channel
-  MacOS/shoji     the app (SwiftPM product ShojiApp)
+  Info.plist                  identity, version, build id, channel
+  MacOS/shoji                  the app (SwiftPM product ShojiApp)
+  Resources/default.metallib  the shaders
 ```
 
 Planned additions, each with the work item that creates it: `Helpers/shojid` and
-`Helpers/shoji` (the daemon and CLI), `Resources/default.metallib` (shaders, compiled ahead
-of time with Xcode's Metal toolchain).
+`Helpers/shoji` (the daemon and CLI).
+
+## Shaders
+
+SwiftPM doesn't compile Metal, so `xtask` does (`xtask/src/shaders.rs`). Every `.metal`
+file in `app/Sources/TerminalRendering/Shaders/` is compiled with Xcode's Metal toolchain
+(Metal 4, warnings as errors, for the minimum macOS) into `target/shaders/default.metallib`.
+`build` copies it into the bundle's `Resources`, where the app finds it as its default
+library. `test` compiles it first and passes its path to the Swift tests in
+`SHOJI_SHADER_LIBRARY`. Shaders are never compiled at runtime.
 
 ## Red flags
 

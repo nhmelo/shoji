@@ -3,7 +3,8 @@
 > **Use this when:** working on terminal drawing, glyphs, the frame loop, scrolling or anything per-frame.
 > **Tier:** 1 (language idiom). Budgets: [../architecture/performance-budgets.md](../architecture/performance-budgets.md).
 
-> **Status:** initial guidance. Refine it with measurements from the prototype, and record major design choices here.
+> **Status:** the renderer exists in `TerminalRendering`. The design choices and
+> measurements below are from building it; refine them as the app grows.
 
 Smoothness is a headline feature. The renderer's job is to put the current screen on
 the display **every refresh, on time**, with scrolling that tracks the user's fingers
@@ -12,17 +13,22 @@ pixel by pixel.
 ## Architecture
 
 ```
-ScreenSnapshot (immutable, Sendable)      ← built from daemon updates, off the main thread
+ScreenSnapshot (immutable, Sendable)   ← built from daemon updates, off the main thread
         │
         ▼
-FrameBuilder   – turns cells into instance data (glyph index, position, colors)
-        │
+SurfaceRenderer  – owns the CAMetalLayer and a CAMetalDisplayLink; draws at the next
+        │          refresh after a change (snapshot, scroll offset, size or scale)
         ▼
-Renderer       – encodes draw calls into a CAMetalLayer drawable, once per display frame
+FrameRenderer    – builds instance data from the snapshot into a ring slot (only when the
+        │          content, scale or atlas changed) and encodes three instanced draws
+        ▼
+GlyphAtlas       – rasterizes each glyph once with Core Text (TerminalFont) and uploads it
 ```
 
 The renderer consumes **immutable snapshots**. It never reads mutable model state that
-another thread may be changing.
+another thread may be changing. `SurfaceRenderer` is the module's interface; the host view
+embeds its `layer`, calls `show(_:)`, sets `scrollOffset` and calls `resize(to:scale:)`.
+`FrameRenderer` draws into any texture, which is how the tests render offscreen.
 
 ## Rules
 
@@ -63,6 +69,45 @@ quads**, one draw call per layer, not per cell or per line.
 - **Metal System Trace** and the **Metal HUD** for frame pacing and GPU time.
 - `os_signpost` intervals around frame phases (snapshot → build → encode → present), so traces show where time goes.
 - Frame-time regressions are bugs. Add a benchmark or a signpost-based check for anything you optimize.
+
+## How `TerminalRendering` does it
+
+- **The frame loop runs on the main thread.** The `CAMetalDisplayLink` is on the main run loop and is paused whenever nothing is left to draw, so an idle surface wakes nothing. A full screen builds well inside the 2 ms main-thread budget (see [measurements](#measurements)), so there is no render thread. Move frame building off the main thread when a measurement says so, for example with many visible surfaces.
+- **The GPU is never waited on.** Three ring slots are guarded by a semaphore that is only polled. When the GPU holds all three, the frame is skipped and retried at the next refresh.
+- **Only what changed is rebuilt.** Instance data is rebuilt for new content, a new scale or a replaced atlas. A scroll-only frame redraws the last slot with a new offset. Each new snapshot rebuilds the whole screen for now; build from dirty rows when measurements call for it.
+- **Three draw calls.** First backgrounds, then the block cursor last among them so it covers both halves of a wide grapheme. Then glyphs. Then underlines, strikethroughs and bar or underline cursors. The vertex shader reads instances from `device` buffers by `instance_id`, with no vertex descriptors. The Swift instance structs mirror the shader's, and a test checks their sizes.
+- **Everything lands on whole pixels.** Cell sizes and glyph offsets are whole pixels, and the shader rounds the scroll offset. So glyphs are copied texel for texel with `texture.read`, with no sampler and no filtering.
+- **Color.** The drawable is `bgra8Unorm` and the layer's color space is sRGB; snapshot colors are sRGB bytes. Glyph coverage is blended premultiplied in sRGB-encoded values, with font smoothing off. Display P3 and linear-light blending are still open.
+- **Glyph atlas.** It has two textures: `r8Unorm` coverage, tinted with the foreground color, and premultiplied `bgra8Unorm` color for emoji. Glyphs are keyed by grapheme, bold, italic and width. The font and scale belong to the atlas, so a scale change replaces it.
+  - **Rasterizing.** A glyph is rasterized on first use from a `CTLine`, so font fallback and grapheme clusters just work.
+  - **Uploading.** New glyphs are uploaded by a blit from a staging buffer, encoded in the same command buffer before the draws. So uploads never race frames in flight.
+  - **Growth and eviction.** A full texture doubles, its old contents are blitted over, and shelf packing keeps every glyph where it was. Textures stop growing at 8192². A glyph that still doesn't fit marks the atlas full, and the atlas is replaced when the next snapshot arrives: never mid-frame, and a screen that alone overflows it can't rebuild in a loop.
+- **Wide graphemes and emoji.** A wide grapheme spans its cell and the next, which only contributes a background. Color glyphs are centred in their cells and shrunk if needed to fit. Other glyphs keep their natural position and may overhang, like italics.
+- **Shaders are compiled ahead of time.** `cargo xtask` compiles `Shaders/*.metal` into `default.metallib` ([build.md](../workflow/build.md#bundle-layout)). The app passes the library in (`device.makeDefaultLibrary()` in the bundle); tests load it from `SHOJI_SHADER_LIBRARY`.
+
+## Measurements
+
+Apple M4 Max, release build. The synthetic full screen is 320 × 90 cells, a 5K display at
+2× (5120 × 2880 pixels) in Menlo 13. Every cell holds a glyph, and every fourth cell has its
+own background. Times are medians over 40 frames. CPU time is encoding on the calling
+thread; GPU time is the command buffer's.
+
+| Frame | CPU | GPU |
+|---|---|---|
+| First (rasterizes about 140 glyphs) | 4.3 ms | 8.5 ms |
+| New content, glyphs already in the atlas | 0.67 ms | 0.34 ms |
+| Scroll only | 0.007 ms | 0.34 ms |
+
+**Allocations in steady state: none.** This was measured with Instruments' Allocations
+template on the release test binary, over 20 new-content and 20 scroll-only frames after
+warm-up. The renderer made no allocations. The whole process made five, all one-time
+Objective-C method-cache inserts and a dispatch timer. Metal serves command buffers and
+encoders from its own pools.
+
+`FrameBudgetTests` renders the same screen on every `cargo xtask test`. That run is a debug
+build, so it checks only the GPU times and the scroll-only CPU time against the budget.
+Presenting through the display link in a real window isn't measured yet; that needs the
+surface view.
 
 ## Red flags
 

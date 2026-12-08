@@ -12,6 +12,7 @@ mod codegen;
 mod error;
 mod output;
 mod process;
+mod shaders;
 mod toolchain;
 mod vendored;
 
@@ -255,10 +256,12 @@ impl Workspace {
         output::step(&format!("Building shoji {build_id} ({options})"));
 
         let app_executable = self.build_swift_app(toolchain, options.profile)?;
+        let shader_library = shaders::compile(toolchain, &self.root)?;
         let spec = BundleSpec {
             channel: options.channel,
             build_id,
             app_executable,
+            shader_library,
         };
         let bundle = bundle::assemble(&spec, &self.bundle_dir(options))?;
         output::success(&format!("Built {}", bundle.display()));
@@ -288,11 +291,13 @@ impl Workspace {
             .args(["test", "--doc", "--workspace", "--locked"])
             .run()?;
 
+        let shader_library = shaders::compile(toolchain, &self.root)?;
         output::step("Testing Swift");
         toolchain
             .xcrun("swift")
             .arg("test")
             .args(self.swift_package_args(Profile::Debug))
+            .env(shaders::LIBRARY_ENV, shader_library)
             .run()
     }
 

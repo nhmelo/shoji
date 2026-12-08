@@ -4,18 +4,19 @@
 //!
 //! ```text
 //! shoji.app/Contents/
-//!   Info.plist     identity, version and build id
-//!   MacOS/shoji     the app
+//!   Info.plist                  identity, version and build id
+//!   MacOS/shoji                  the app
+//!   Resources/default.metallib  the app's shaders, compiled ahead of time
 //! ```
 //!
-//! The daemon, CLI and shader library join it under `Helpers/` and `Resources/` in the
-//! work items that create them.
+//! The daemon and CLI join it under `Helpers/` in the work items that create them.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::build_id::{BuildId, Channel};
 use crate::process::Invocation;
+use crate::shaders::LIBRARY_NAME;
 use crate::{Error, create_dir_all, remove_dir_if_present};
 
 /// The bundle identifier of the release channel. The dev channel appends `.dev`, so
@@ -36,6 +37,8 @@ pub(crate) struct BundleSpec {
     pub(crate) build_id: BuildId,
     /// The app executable produced by SwiftPM.
     pub(crate) app_executable: PathBuf,
+    /// The compiled shader library.
+    pub(crate) shader_library: PathBuf,
 }
 
 impl BundleSpec {
@@ -130,12 +133,10 @@ pub(crate) fn assemble(spec: &BundleSpec, out_dir: &Path) -> Result<PathBuf, Err
     let macos_dir = staged.join("Contents/MacOS");
     create_dir_all(&macos_dir)?;
 
-    let executable = macos_dir.join(EXECUTABLE);
-    fs::copy(&spec.app_executable, &executable).map_err(|source| Error::Io {
-        action: "copying the app executable to",
-        path: executable.clone(),
-        source,
-    })?;
+    copy(&spec.app_executable, &macos_dir.join(EXECUTABLE))?;
+    let resources_dir = staged.join("Contents/Resources");
+    create_dir_all(&resources_dir)?;
+    copy(&spec.shader_library, &resources_dir.join(LIBRARY_NAME))?;
 
     let plist = staged.join("Contents/Info.plist");
     fs::write(&plist, spec.info_plist()).map_err(|source| Error::Io {
@@ -165,6 +166,15 @@ pub(crate) fn assemble(spec: &BundleSpec, out_dir: &Path) -> Result<PathBuf, Err
     Ok(bundle)
 }
 
+/// Copies the file `from` to `to`.
+fn copy(from: &Path, to: &Path) -> Result<(), Error> {
+    fs::copy(from, to).map(|_| ()).map_err(|source| Error::Io {
+        action: "copying a bundle file to",
+        path: to.to_path_buf(),
+        source,
+    })
+}
+
 /// Escapes the characters XML gives meaning to.
 fn escape_xml(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len());
@@ -191,6 +201,7 @@ mod tests {
             channel,
             build_id: sample_build_id(),
             app_executable: PathBuf::from("ShojiApp"),
+            shader_library: PathBuf::from("default.metallib"),
         }
     }
 
@@ -218,6 +229,28 @@ mod tests {
 
         fs::remove_dir_all(&dir).unwrap();
         outcome.unwrap();
+    }
+
+    #[test]
+    fn assembled_bundle_carries_the_shader_library_and_is_signed() {
+        let dir = std::env::temp_dir().join(format!("xtask-bundle-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let shader_library = dir.join("shaders.metallib");
+        fs::write(&shader_library, b"shaders").unwrap();
+        let spec = BundleSpec {
+            shader_library,
+            // Any executable will do; codesign re-signs the copy.
+            app_executable: PathBuf::from("/usr/bin/true"),
+            ..spec(Channel::Dev)
+        };
+
+        let outcome = assemble(&spec, &dir);
+        let resource = fs::read(dir.join("shoji.app/Contents/Resources/default.metallib"));
+
+        fs::remove_dir_all(&dir).unwrap();
+        outcome.unwrap();
+        assert_eq!(resource.unwrap(), b"shaders");
     }
 
     #[test]
