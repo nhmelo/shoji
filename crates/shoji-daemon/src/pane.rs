@@ -1,0 +1,611 @@
+//! Panes: one program on a PTY, and its terminal state.
+//!
+//! Each pane runs as one task that owns the PTY, the [`Terminal`] and the process. It
+//! reads output in chunks and feeds it to the terminal, writes the terminal's replies
+//! back, and takes input and requests from [`Pane`], its handle. The task always handles
+//! requests and input before reading more output, so a pane flooding output delays
+//! neither its own input nor, being a task of its own, any other pane.
+//!
+//! The screen isn't read on every chunk. A client asks for the rows that changed since
+//! the version it last saw, and gets their current contents, however much output came in
+//! between: updates coalesce, and nothing queues up for a slow client.
+//!
+//! A pane's task is supervised: if it fails or panics, the failure is logged, the pane is
+//! marked failed, its process group is killed, and nothing else is affected.
+
+use std::ffi::OsString;
+use std::io;
+use std::path::PathBuf;
+
+use shoji_vt::{Cursor, GridSize, KeyEvent, Row, ScrollbackLimit, Terminal, VtError};
+use tokio::process::Command;
+use tokio::sync::{mpsc, oneshot, watch};
+use tokio::task::JoinHandle;
+use tracing::{Instrument, debug, error, info, info_span, warn};
+
+use crate::pty::{self, ExitStatus, Process, Pty};
+
+/// How much output is read from the PTY at a time.
+const READ_CHUNK: usize = 64 * 1024;
+
+/// How many input messages can wait for a pane before senders wait in turn.
+const INPUT_QUEUE: usize = 64;
+
+/// How many requests can wait for a pane before senders wait in turn.
+const REQUEST_QUEUE: usize = 16;
+
+/// The terminal type panes run as. libghostty emulates xterm, and every system has this
+/// terminfo entry.
+const TERM: &str = "xterm-256color";
+
+/// Identifies a pane within the daemon. Its program sees it as `SHOJI_PANE`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PaneId(pub u64);
+
+impl std::fmt::Display for PaneId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+/// What to run in a pane.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaneSpec {
+    /// The program: a path, or a name to look up in `env`'s `PATH`.
+    pub program: OsString,
+    /// The program's arguments, not counting its name.
+    pub args: Vec<OsString>,
+    /// The working directory to start it in.
+    pub cwd: PathBuf,
+    /// Its environment. Nothing else is inherited from the daemon: the program sees only
+    /// these variables, plus `TERM` (`xterm-256color`, the terminal panes emulate) and
+    /// `SHOJI_PANE` (the pane's id), which take precedence.
+    pub env: Vec<(OsString, OsString)>,
+}
+
+/// Where a pane's program is in its life.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PaneStatus {
+    /// The program is running.
+    Running,
+    /// The program ended. The pane keeps its screen until it's closed, and processes the
+    /// program left behind in its group keep running until then.
+    Exited(ExitStatus),
+    /// The pane's task stopped on an error or a bug, which was logged. The pane has no
+    /// terminal any more and its processes were killed; all that's left is to close it.
+    Failed,
+}
+
+/// A point in a pane's screen history, for asking what changed since.
+///
+/// The default is the version before anything was shown, so asking for the changes
+/// since it returns the whole screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct ScreenVersion(u64);
+
+/// What changed on a pane's screen since a client's last update.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScreenUpdate {
+    /// The version this update brings the client to. Pass it to the next
+    /// [`Pane::screen_update`].
+    pub version: ScreenVersion,
+    /// The screen's size now.
+    pub size: GridSize,
+    /// The cursor now.
+    pub cursor: Cursor,
+    /// Each row that changed since the client's version, with its index and current
+    /// contents, top to bottom. After the size changes, every row is listed.
+    pub rows: Vec<(u16, Row)>,
+    /// The title the program set, if it changed since the client's version.
+    pub title: Option<String>,
+}
+
+/// Why a pane couldn't be started.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum SpawnError {
+    /// The terminal couldn't be created.
+    #[error("can't create the pane's terminal")]
+    Terminal(#[from] VtError),
+
+    /// The PTY couldn't be set up or the program couldn't be started.
+    #[error("can't start {program:?}")]
+    Process {
+        /// The program that was to run.
+        program: OsString,
+        /// What went wrong.
+        #[source]
+        source: io::Error,
+    },
+}
+
+/// Why a request to a pane failed.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum PaneError {
+    /// The pane failed (see [`PaneStatus::Failed`]) and can only be closed.
+    #[error("the pane has failed")]
+    Failed,
+
+    /// The terminal couldn't carry out the request.
+    #[error("the pane's terminal failed")]
+    Terminal(#[from] VtError),
+
+    /// The PTY refused the new size.
+    #[error("can't resize the pane's PTY")]
+    Resize(#[source] io::Error),
+}
+
+/// A running pane: the handle to its task.
+///
+/// Dropping a pane closes it in the background; [`Pane::close`] closes it and waits.
+#[derive(Debug)]
+pub struct Pane {
+    id: PaneId,
+    input: mpsc::Sender<Input>,
+    requests: mpsc::Sender<Request>,
+    status: watch::Receiver<PaneStatus>,
+    /// Finishes once the pane's task has stopped and its processes are gone.
+    supervisor: JoinHandle<()>,
+}
+
+impl Pane {
+    /// Starts `spec`'s program in a new pane of `size`, keeping up to `scrollback`.
+    ///
+    /// Must be called from within a multi-threaded tokio runtime, which runs the pane's
+    /// task.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpawnError`] if the terminal or PTY can't be created or the program
+    /// can't be started.
+    pub fn spawn(
+        id: PaneId,
+        spec: &PaneSpec,
+        size: GridSize,
+        scrollback: ScrollbackLimit,
+    ) -> Result<Self, SpawnError> {
+        let terminal = Terminal::new(size, scrollback)?;
+        let mut command = Command::new(&spec.program);
+        command
+            .args(&spec.args)
+            .current_dir(&spec.cwd)
+            .env_clear()
+            .envs(spec.env.iter().map(|(name, value)| (name, value)))
+            .env("TERM", TERM)
+            .env("SHOJI_PANE", id.to_string());
+        let (pty, process) = pty::spawn(command, size).map_err(|source| SpawnError::Process {
+            program: spec.program.clone(),
+            source,
+        })?;
+
+        let span = info_span!("pane", pane = %id);
+        info!(parent: &span, pid = process.id(), %size, "pane started");
+        let (input, input_rx) = mpsc::channel(INPUT_QUEUE);
+        let (requests, requests_rx) = mpsc::channel(REQUEST_QUEUE);
+        let (status_tx, status) = watch::channel(PaneStatus::Running);
+        let task = PaneTask {
+            terminal,
+            pty,
+            process,
+            status: status_tx.clone(),
+            screen: ScreenVersions::default(),
+            to_pty: Vec::new(),
+        };
+        let task = tokio::spawn(task.run(input_rx, requests_rx).instrument(span.clone()));
+        let supervisor = tokio::spawn(supervise(task, status_tx).instrument(span));
+        Ok(Self {
+            id,
+            input,
+            requests,
+            status,
+            supervisor,
+        })
+    }
+
+    /// The pane's id.
+    #[must_use]
+    pub fn id(&self) -> PaneId {
+        self.id
+    }
+
+    /// The pane's status now.
+    #[must_use]
+    pub fn status(&self) -> PaneStatus {
+        *self.status.borrow()
+    }
+
+    /// A receiver marked changed whenever the pane's screen may have changed, and
+    /// whenever its status changes. It is closed once the pane's task has stopped.
+    ///
+    /// Notifications coalesce like the screen updates they announce: a receiver that
+    /// hasn't looked for a while sees one change, not a backlog.
+    #[must_use]
+    pub fn subscribe(&self) -> watch::Receiver<PaneStatus> {
+        self.status.clone()
+    }
+
+    /// Sends `bytes` to the program as input, as they are.
+    ///
+    /// Waits only if the pane has a backlog of input. Input is never delayed by output.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PaneError::Failed`] if the pane has failed.
+    pub async fn write(&self, bytes: Vec<u8>) -> Result<(), PaneError> {
+        self.send_input(Input::Bytes(bytes)).await
+    }
+
+    /// Sends a keystroke to the program, encoded for the keyboard modes it asked for.
+    ///
+    /// Waits only if the pane has a backlog of input. Input is never delayed by output.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PaneError::Failed`] if the pane has failed.
+    pub async fn send_key(&self, event: KeyEvent) -> Result<(), PaneError> {
+        self.send_input(Input::Key(event)).await
+    }
+
+    async fn send_input(&self, input: Input) -> Result<(), PaneError> {
+        self.input.send(input).await.map_err(|_| PaneError::Failed)
+    }
+
+    /// Resizes the pane's terminal and PTY. The program in the foreground gets SIGWINCH.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PaneError::Failed`] if the pane has failed, or another [`PaneError`] if
+    /// the terminal or PTY can't take the new size; the terminal then keeps its old one.
+    pub async fn resize(&self, size: GridSize) -> Result<(), PaneError> {
+        self.request(|reply| Request::Resize { size, reply })
+            .await?
+    }
+
+    /// The screen's changes since `since`: every row that changed since then, with its
+    /// current contents, however many times it changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PaneError::Failed`] if the pane has failed, or
+    /// [`PaneError::Terminal`] if the screen can't be read.
+    pub async fn screen_update(&self, since: ScreenVersion) -> Result<ScreenUpdate, PaneError> {
+        self.request(|reply| Request::ScreenUpdate { since, reply })
+            .await?
+            .map_err(PaneError::from)
+    }
+
+    async fn request<T>(
+        &self,
+        request: impl FnOnce(oneshot::Sender<T>) -> Request,
+    ) -> Result<T, PaneError> {
+        let (reply, response) = oneshot::channel();
+        self.requests
+            .send(request(reply))
+            .await
+            .map_err(|_| PaneError::Failed)?;
+        response.await.map_err(|_| PaneError::Failed)
+    }
+
+    /// Closes the pane: hangs up its terminal, ends its program's process group, and
+    /// returns once they're gone.
+    ///
+    /// The group gets SIGHUP, and SIGKILL once the program has exited or after a short
+    /// grace period. Processes that left the group, such as those started with `setsid`,
+    /// keep running.
+    pub async fn close(self) {
+        // Dropping the senders is what tells the task to close.
+        let Self {
+            input,
+            requests,
+            supervisor,
+            ..
+        } = self;
+        drop((input, requests));
+        if let Err(error) = supervisor.await {
+            error!(%error, "a pane supervisor failed");
+        }
+    }
+
+    /// Makes the pane's task panic, to test that the failure is contained.
+    #[cfg(test)]
+    async fn inject_panic(&self) {
+        let _ = self.requests.send(Request::Panic).await;
+    }
+}
+
+/// Input for the program, in the order it was sent.
+enum Input {
+    Bytes(Vec<u8>),
+    Key(KeyEvent),
+}
+
+/// A request that gets a reply. These are handled before anything else.
+enum Request {
+    Resize {
+        size: GridSize,
+        reply: oneshot::Sender<Result<(), PaneError>>,
+    },
+    ScreenUpdate {
+        since: ScreenVersion,
+        reply: oneshot::Sender<Result<ScreenUpdate, VtError>>,
+    },
+    #[cfg(test)]
+    Panic,
+}
+
+/// Watches a pane's task: logs how it ended and marks the pane failed if it didn't end by
+/// being closed.
+async fn supervise(task: JoinHandle<Result<(), TaskError>>, status: watch::Sender<PaneStatus>) {
+    match task.await {
+        Ok(Ok(())) => {
+            info!("pane closed");
+            return;
+        }
+        Ok(Err(error)) => error!(error = &error as &dyn std::error::Error, "pane failed"),
+        Err(error) if error.is_panic() => error!("pane task panicked"),
+        Err(error) => error!(%error, "pane task was cancelled"),
+    }
+    status.send_replace(PaneStatus::Failed);
+}
+
+/// Why a pane's task stopped early.
+#[derive(Debug, thiserror::Error)]
+enum TaskError {
+    #[error("reading the PTY failed")]
+    Read(#[source] io::Error),
+    #[error("writing to the PTY failed")]
+    Write(#[source] io::Error),
+    #[error("waiting for the program to exit failed")]
+    Wait(#[source] io::Error),
+}
+
+/// Everything a pane's task owns.
+struct PaneTask {
+    terminal: Terminal,
+    pty: Pty,
+    process: Process,
+    status: watch::Sender<PaneStatus>,
+    screen: ScreenVersions,
+    /// Input and replies to write to the PTY, oldest first. It's only added to while
+    /// empty, apart from replies, so it never holds more than one input message's worth
+    /// plus the replies to output read in the meantime.
+    to_pty: Vec<u8>,
+}
+
+impl PaneTask {
+    /// Runs the pane until its handle closes it.
+    async fn run(
+        mut self,
+        mut inputs: mpsc::Receiver<Input>,
+        mut requests: mpsc::Receiver<Request>,
+    ) -> Result<(), TaskError> {
+        let mut buf = vec![0; READ_CHUNK].into_boxed_slice();
+        let mut reading = true;
+        let mut running = true;
+        loop {
+            // Biased: requests, then input, then output, so neither requests nor input
+            // ever wait behind output.
+            tokio::select! {
+                biased;
+                request = requests.recv() => match request {
+                    Some(request) => self.handle(request),
+                    None => break,
+                },
+                Some(input) = inputs.recv(), if self.to_pty.is_empty() => self.queue(input),
+                written = self.pty.write(&self.to_pty), if !self.to_pty.is_empty() => {
+                    let written = written.map_err(TaskError::Write)?;
+                    self.to_pty.drain(..written);
+                }
+                read = self.pty.read(&mut buf), if reading => {
+                    match read.map_err(TaskError::Read)? {
+                        0 => reading = false,
+                        len => self.output(&buf[..len]),
+                    }
+                }
+                status = self.process.exited(), if running => {
+                    let status = status.map_err(TaskError::Wait)?;
+                    // The program wrote everything before it exited; show all of it
+                    // before saying it exited.
+                    while reading {
+                        match self.pty.read_waiting(&mut buf).map_err(TaskError::Read)? {
+                            None => break,
+                            Some(0) => reading = false,
+                            Some(len) => self.output(&buf[..len]),
+                        }
+                    }
+                    info!(?status, "program exited");
+                    self.status.send_replace(PaneStatus::Exited(status));
+                    running = false;
+                }
+            }
+        }
+        let Self { pty, process, .. } = self;
+        drop(pty);
+        process.terminate().await;
+        Ok(())
+    }
+
+    fn handle(&mut self, request: Request) {
+        // A requester that stopped waiting doesn't need the reply.
+        match request {
+            Request::Resize { size, reply } => {
+                let _ = reply.send(self.resize(size));
+            }
+            Request::ScreenUpdate { since, reply } => {
+                let _ = reply.send(self.screen.update(&mut self.terminal, since));
+            }
+            #[cfg(test)]
+            Request::Panic => panic!("a test asked the pane to panic"),
+        }
+    }
+
+    fn resize(&mut self, size: GridSize) -> Result<(), PaneError> {
+        self.terminal.resize(size)?;
+        self.pty.resize(size).map_err(PaneError::Resize)?;
+        debug!(%size, "resized");
+        Ok(())
+    }
+
+    fn queue(&mut self, input: Input) {
+        match input {
+            Input::Bytes(bytes) => self.to_pty.extend_from_slice(&bytes),
+            Input::Key(event) => {
+                // Losing one keystroke is better than losing the pane.
+                if let Err(error) = self.terminal.encode_key(&event, &mut self.to_pty) {
+                    warn!(%error, "dropped a key the terminal couldn't encode");
+                }
+            }
+        }
+    }
+
+    /// Feeds program output to the terminal and queues the terminal's replies.
+    fn output(&mut self, bytes: &[u8]) {
+        self.terminal.feed(bytes);
+        self.to_pty.extend_from_slice(&self.terminal.take_replies());
+        if let Some(title) = self.terminal.take_title_change() {
+            self.screen.set_title(title);
+        }
+        // Wake clients without changing the status: the screen may have changed.
+        self.status.send_modify(|_| {});
+    }
+}
+
+/// When each part of the screen last changed, so any client can be told what changed
+/// since the version it has, without the pane keeping anything per client.
+#[derive(Default)]
+struct ScreenVersions {
+    /// The latest version. It advances when an update finds something changed.
+    current: u64,
+    /// The version in which each row last changed.
+    rows: Vec<u64>,
+    title: String,
+    /// The version in which the title last changed.
+    title_version: u64,
+    /// Whether the title changed since the last update.
+    title_changed: bool,
+}
+
+impl ScreenVersions {
+    fn set_title(&mut self, title: String) {
+        self.title = title;
+        self.title_changed = true;
+    }
+
+    /// Reads the terminal's screen, records what changed, and returns what changed since
+    /// `since`.
+    fn update(
+        &mut self,
+        terminal: &mut Terminal,
+        since: ScreenVersion,
+    ) -> Result<ScreenUpdate, VtError> {
+        let size = terminal.size();
+        let screen = terminal.update_screen()?;
+        let resized = screen.rows().len() != self.rows.len();
+        if resized || self.title_changed || !screen.changed_rows().is_empty() {
+            self.current += 1;
+            if resized {
+                self.rows.clear();
+                self.rows.resize(screen.rows().len(), self.current);
+            }
+            for &row in screen.changed_rows() {
+                if let Some(version) = self.rows.get_mut(usize::from(row)) {
+                    *version = self.current;
+                }
+            }
+            if self.title_changed {
+                self.title_version = self.current;
+                self.title_changed = false;
+            }
+        }
+        let rows = (0..)
+            .zip(screen.rows())
+            .zip(&self.rows)
+            .filter(|&(_, &version)| version > since.0)
+            .map(|((index, row), _)| (index, row.clone()))
+            .collect();
+        Ok(ScreenUpdate {
+            version: ScreenVersion(self.current),
+            size,
+            cursor: screen.cursor(),
+            rows,
+            title: (self.title_version > since.0).then(|| self.title.clone()),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    const TIMEOUT: Duration = Duration::from_secs(10);
+
+    fn spawn_shell(id: u64, script: &str) -> Pane {
+        let spec = PaneSpec {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), script.into()],
+            cwd: "/".into(),
+            env: vec![("PATH".into(), "/bin:/usr/bin".into())],
+        };
+        let size = GridSize::new(24, 80).expect("nonzero");
+        Pane::spawn(PaneId(id), &spec, size, ScrollbackLimit::lines(100)).expect("spawns")
+    }
+
+    async fn wait_for_status(pane: &Pane, wanted: impl Fn(PaneStatus) -> bool) -> PaneStatus {
+        let mut status = pane.subscribe();
+        let found = status.wait_for(|&status| wanted(status));
+        *tokio::time::timeout(TIMEOUT, found)
+            .await
+            .expect("the status arrives in time")
+            .expect("the pane is still there")
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn panicking_pane_fails_alone() {
+        let doomed = spawn_shell(1, "while :; do sleep 1; done");
+        let survivor = spawn_shell(2, "read line; echo \"got:$line\"; sleep 1000");
+
+        doomed.inject_panic().await;
+        assert_eq!(
+            wait_for_status(&doomed, |s| s == PaneStatus::Failed).await,
+            PaneStatus::Failed
+        );
+        assert!(matches!(
+            doomed.screen_update(ScreenVersion::default()).await,
+            Err(PaneError::Failed)
+        ));
+
+        survivor
+            .write(b"still here\r".to_vec())
+            .await
+            .expect("takes input");
+        let mut status = survivor.subscribe();
+        let shown = async {
+            loop {
+                let update = survivor
+                    .screen_update(ScreenVersion::default())
+                    .await
+                    .expect("the survivor still has a screen");
+                if update
+                    .rows
+                    .iter()
+                    .any(|(_, row)| row.text().contains("got:still here"))
+                {
+                    return;
+                }
+                status
+                    .changed()
+                    .await
+                    .expect("the survivor is still running");
+            }
+        };
+        tokio::time::timeout(TIMEOUT, shown)
+            .await
+            .expect("the survivor still works");
+
+        doomed.close().await;
+        survivor.close().await;
+    }
+}

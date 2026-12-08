@@ -2,7 +2,8 @@
 
 > **Use this when:** you need to know which component owns what, how data flows between the daemon, app and clients, or where new code belongs.
 
-> **Status:** planned. This describes the agreed design.
+> **Status:** partly built. The terminal engine, the renderer and the daemon's panes and
+> lifecycle exist; the protocol, sessions and clients are still the agreed design.
 > Update it as code lands; if the code and this doc disagree, fix one of them in the same change.
 
 ## Components
@@ -65,6 +66,31 @@ client sends the same key events and gets the same encoding.
 ```
 intent / CLI command / agent call ─► request ─► shojid applies ─► reply + events to all subscribed clients
 ```
+
+## Inside the daemon
+
+**Panes.** Each pane is one tokio task that owns its PTY, its `Terminal` and its process,
+so panes never share locks and a slow or flooding pane can't delay another. The task
+handles, in priority order: requests (resize, screen updates), then input, then output.
+Output is read in chunks and fed to the terminal, whose replies go back to the PTY; input
+is written as soon as the PTY takes it, never behind output. The screen isn't read per
+chunk: a client asks for the rows changed since the [screen version](glossary.md) it last
+saw and gets their current contents, so updates coalesce and nothing queues up for a slow
+client. The pane's task is supervised: an error or panic is logged, the pane is marked
+failed and its process group killed, and the daemon carries on.
+
+**Processes.** A pane's program runs as the leader of a new session with the PTY as its
+controlling terminal, so it and everything it starts form one process group. The daemon
+notices the program's exit without reaping it, keeps the exit status, and reaps it only
+when the pane closes: until then the group's id can't be reused, so signalling the group
+is always safe. Closing a pane sends the group SIGHUP, then SIGKILL once the program has
+exited or after a one-second grace.
+
+**Lifecycle.** One daemon runs per user and [channel](glossary.md#system). It holds an
+`flock` on `shojid.lock` in its state directory (`~/Library/Application Support/shoji/<channel>/`,
+mode `0700`), which the kernel releases however the daemon exits, so a crash never leaves
+a stale lock. The socket will live in the same directory. Logs go to
+`~/Library/Logs/shoji/<channel>/` ([observability](observability.md#5-daemon-logs-are-persistent-and-bounded)).
 
 ## Where code goes
 

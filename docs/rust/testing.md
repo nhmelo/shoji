@@ -62,6 +62,10 @@ Daemon integration tests spawn real processes in real PTYs, but:
 - use a temp directory for sockets and state (`tempfile`);
 - never depend on `$HOME`, the user's dotfiles or the locale.
 
+A test that takes the daemon lock twice in one process must live in a test binary that
+starts no children: a child shares its parent's `flock` until it calls `exec`, so a lock the
+test just released can look held for a moment while another test spawns a process.
+
 ## Fuzzing
 
 Every decoder that accepts bytes from outside the process (protocol frames from clients,

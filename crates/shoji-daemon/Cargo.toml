@@ -1,0 +1,28 @@
+[package]
+name = "shoji-daemon"
+description = "The shoji daemon, shojid: it owns every pane's process, PTY and terminal state."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "shojid"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+shoji-vt.workspace = true
+libc.workspace = true
+rustix = { workspace = true, features = ["fs", "process", "pty", "termios"] }
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

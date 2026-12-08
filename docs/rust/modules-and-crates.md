@@ -14,7 +14,7 @@ gives it real code, never as an empty placeholder. Product crates live in `crate
 | `shoji-vt-sys` | exists | lib | Raw libghostty bindings, generated; builds and links libghostty ([build](../workflow/build.md)) | — |
 | `shoji-vt` | exists | lib | Safe terminal-state API over libghostty: feeding output, reading the screen, encoding keys, capturing text | `shoji-vt-sys` |
 | `shoji-template` | later | lib | Template file format → `SessionSpec` | — |
-| `shoji-daemon` | planned | lib + bin (`shojid`) | Sessions, panes, PTYs, scrollback, client connections | `shoji-protocol`, `shoji-vt`, `shoji-template` |
+| `shoji-daemon` | exists | lib + bin (`shojid`) | Panes (programs on PTYs and their terminal state) and the daemon's lifecycle (state directory, lock, logs); sessions and client connections to come | `shoji-vt`; later `shoji-protocol`, `shoji-template` |
 | `shoji-cli` | planned | bin (`shoji`) | Command-line client | `shoji-protocol`, `shoji-template` |
 | `shoji-fuzz` (in `fuzz/`) | exists | bins | cargo-fuzz targets ([testing](testing.md#fuzzing)); never a dependency | `shoji-vt`, `shoji-protocol` |
 | `xtask` | exists | lib + bin | Build, test and check tasks ([build.md](../workflow/build.md)); never a dependency of product crates | — |
