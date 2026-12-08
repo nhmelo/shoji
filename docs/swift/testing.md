@@ -63,7 +63,11 @@ produces and verifies. If either side changes encoding, a contract test fails. S
 ### 7. Render tests compare images with tolerance
 Renderer tests draw a known `ScreenSnapshot` to an offscreen texture and compare it
 against a reference image with a small per-pixel tolerance. Reference images live next
-to the tests; updates are reviewed like code.
+to the tests (`app/Tests/TerminalRenderingTests/References/`); updates are reviewed like code.
+- A test fails when more than 0.1% of its pixels differ by more than a small amount: enough for antialiasing to drift between macOS versions, never enough to hide a missing glyph.
+- On failure, the rendering is written to `target/render-tests/` to compare by eye.
+- To record new references, run `SHOJI_RECORD_REFERENCES=1 cargo xtask test`, then look at every changed image before committing it.
+- Assert exact pixels instead (colors at known points, one rendering against another) when the behavior allows it, as the scrolling and background tests do.
 
 ## Red flags
 

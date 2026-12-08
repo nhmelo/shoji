@@ -10,7 +10,7 @@ data. A change that breaks a budget is a bug, even if it's functionally correct.
 
 | What | Budget | How to measure |
 |---|---|---|
-| **Frame time** (app) | Every frame finishes within the display interval: **8.3 ms at 120 Hz**. Main-thread work per frame stays well under that (aim ≤ 2 ms). | Metal System Trace, Animation Hitches instrument, signposts |
+| **Frame time** (app) | Every frame finishes within the display interval: **8.3 ms at 120 Hz**. Main-thread work per frame stays well under that (aim ≤ 2 ms). Measured offscreen for a full 5K screen: 0.67 ms CPU and 0.34 ms GPU for new content ([numbers](../swift/rendering-metal.md#measurements)). | Metal System Trace, Animation Hitches instrument, signposts, `FrameBudgetTests` |
 | **Dropped frames while scrolling** | **Zero** during trackpad scrolling of a full scrollback | Animation Hitches instrument |
 | **Daemon hop latency** | The daemon adds **< 1 ms p99** between PTY output and the client receiving it, and between client input and the PTY write | Tracing spans with timestamps |
 | **Input to screen** | Keystroke-to-photon no worse than a fast native GPU terminal running the same program | High-speed camera or the typing-latency tool of choice; compare side by side |

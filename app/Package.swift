@@ -31,6 +31,19 @@ let package = Package(
             swiftSettings: uiSettings
         ),
         .target(
+            name: "TerminalRendering",
+            // Compiled into default.metallib by `cargo xtask`, not by SwiftPM.
+            exclude: ["Shaders"],
+            swiftSettings: engineSettings
+        ),
+        .testTarget(
+            name: "TerminalRenderingTests",
+            dependencies: ["TerminalRendering"],
+            // Read and recorded through #filePath; see RenderHarness.swift.
+            exclude: ["References"],
+            swiftSettings: engineSettings
+        ),
+        .target(
             name: "WorkspaceUI",
             swiftSettings: uiSettings
         ),

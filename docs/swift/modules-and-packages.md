@@ -15,12 +15,16 @@ A module is created in the change that gives it real code, never as an empty pla
 | `ShojiProtocol` | planned | Wire types (generated from the protocol schema), framing | Foundation |
 | `ShojiClient` | planned | Socket connection, request/reply, event streams, reconnection | `ShojiProtocol` |
 | `WorkspaceModel` | planned | The app's mirror of daemon state (`WorkspaceStore`), intents, focus and layout logic | `ShojiClient` |
-| `TerminalRendering` | planned | Metal renderer, glyph atlas, frame building | Metal, Core Text, QuartzCore |
+| `TerminalRendering` | exists | `ScreenSnapshot` (what to draw), the Metal renderer, glyph atlas and frame building; the shaders in `Shaders/` | Metal, QuartzCore, Core Text, Core Graphics, `os` (signposts) |
 | `WorkspaceUI` | exists | AppKit windows, splits, pane views, input, menus; SwiftUI settings | All of the above, AppKit, SwiftUI |
 | `ShojiApp` (executable) | exists | App lifecycle, wiring dependencies together | `WorkspaceUI` |
 
 **Dependency direction is one-way.** Only `WorkspaceUI` and the app import AppKit.
 `WorkspaceModel` has no UI imports, so its logic is testable headlessly.
+
+`ScreenSnapshot` is defined in `TerminalRendering`, the module that consumes it, and uses
+only plain value types (no Metal or Core Text types), so whatever builds snapshots from
+daemon updates can produce it without knowing how it's drawn.
 
 ## Rules
 
