@@ -20,6 +20,8 @@ const FRAGMENTS: &[&str] = &[
     "日本",
     "👍🏽",
     "e\u{301}",
+    // A combining mark alone joins whatever cell came before it.
+    "\u{301}",
     "\r\n",
     "\n",
     "\r",

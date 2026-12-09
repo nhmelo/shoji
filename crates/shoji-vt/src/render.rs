@@ -20,7 +20,7 @@ const TYPICAL_GRAPHEME_LEN: usize = 8;
 ///
 /// The render state remembers which rows changed since it last read the terminal; the
 /// iterator and cell handles are reused for every read, so a steady stream of updates
-/// doesn't allocate.
+/// doesn't allocate (except after [`ScreenReader::read_every_row_next_update`]).
 pub(crate) struct ScreenReader {
     state: Owned<sys::GhosttyRenderStateImpl>,
     rows: Owned<sys::GhosttyRenderStateRowIteratorImpl>,
@@ -30,6 +30,8 @@ pub(crate) struct ScreenReader {
     palette: Option<[sys::GhosttyColorRgb; 256]>,
     /// Scratch space for one cell's grapheme cluster.
     graphemes: Vec<u32>,
+    /// Whether the next update starts from a fresh render state, so it reads every row.
+    read_every_row: bool,
 }
 
 impl ScreenReader {
@@ -39,15 +41,8 @@ impl ScreenReader {
     ///
     /// Returns [`VtError::OutOfMemory`] if libghostty can't allocate its render state.
     pub(crate) fn new() -> Result<Self, VtError> {
+        let state = new_render_state()?;
         // SAFETY: each pair is a libghostty constructor and its matching free function.
-        let state = unsafe {
-            Owned::create(
-                sys::ghostty_render_state_new,
-                sys::ghostty_render_state_free,
-                "reading the screen",
-            )
-        }?;
-        // SAFETY: as above.
         let rows = unsafe {
             Owned::create(
                 sys::ghostty_render_state_row_iterator_new,
@@ -69,13 +64,24 @@ impl ScreenReader {
             cells,
             palette: None,
             graphemes: vec![0; TYPICAL_GRAPHEME_LEN],
+            read_every_row: false,
         })
+    }
+
+    /// Makes the next update read every row, for when the terminal may have changed a
+    /// row without marking it dirty. Rows whose contents didn't change still aren't
+    /// reported as changed.
+    ///
+    /// That update allocates a new render state, as the first one does.
+    pub(crate) fn read_every_row_next_update(&mut self) {
+        self.read_every_row = true;
     }
 
     /// Copies the rows of `terminal` that changed since the last call into `screen`, and
     /// its cursor.
     ///
-    /// The first call, and any call after the number of rows changed, copies every row.
+    /// The first call, any call after the number of rows changed, and the first call
+    /// after [`ScreenReader::read_every_row_next_update`] read every row.
     ///
     /// # Errors
     ///
@@ -92,6 +98,12 @@ impl ScreenReader {
     ) -> Result<(), VtError> {
         use sys::GhosttyRenderStateDirty as Dirty;
 
+        // A render state copies again only the rows the terminal marked dirty, and has no
+        // call to forget the rest, so start over with one that has copied nothing.
+        if self.read_every_row {
+            self.state = new_render_state()?;
+            self.read_every_row = false;
+        }
         // SAFETY: the render state is live; the caller guarantees `terminal`.
         let result = unsafe { sys::ghostty_render_state_update(self.state.as_ptr(), terminal) };
         check(result, "reading the screen")?;
@@ -380,6 +392,19 @@ impl ScreenReader {
                 std::ptr::from_mut(out).cast(),
             )
         }
+    }
+}
+
+/// Returns a render state that hasn't read any terminal yet, so its first update reads
+/// every row.
+fn new_render_state() -> Result<Owned<sys::GhosttyRenderStateImpl>, VtError> {
+    // SAFETY: a libghostty constructor and its matching free function.
+    unsafe {
+        Owned::create(
+            sys::ghostty_render_state_new,
+            sys::ghostty_render_state_free,
+            "reading the screen",
+        )
     }
 }
 

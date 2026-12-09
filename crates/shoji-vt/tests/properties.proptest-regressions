@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 85c70373487f3685c87bca2763f6a5eda9fc132430b4025947513e8eb93423f5 # shrinks to initial = GridSize { rows: 1, cols: 1 }, steps = [Feed([27, 91, 63, 50, 48, 50, 55, 108]), Feed([32, 27]), Update, Feed([101, 204, 129])]

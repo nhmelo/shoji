@@ -150,3 +150,31 @@ fn rows_scrolled_off_the_top_leave_the_screen() {
     let texts: Vec<&str> = screen.rows().iter().map(shoji_vt::Row::text).collect();
     assert_eq!(texts, ["two", "three"]);
 }
+
+#[test]
+fn combining_mark_joining_an_earlier_cell_reports_its_row() {
+    // With grapheme clustering off, a combining mark after `ESC e` (which libghostty
+    // ignores) joins the space already in the only cell. Found by the
+    // `updating_as_you_go_matches_reading_once` property.
+    let mut terminal = terminal(1, 1);
+    terminal.feed(b"\x1b[?2027l \x1b");
+    terminal.update_screen().unwrap();
+
+    terminal.feed("e\u{301}".as_bytes());
+    let screen = terminal.update_screen().unwrap();
+    assert_eq!(screen.changed_rows(), [0]);
+    assert_eq!(screen.rows()[0].text(), " \u{301}");
+}
+
+#[test]
+fn combining_mark_joining_while_clustering_is_briefly_off_reports_its_row() {
+    // Clustering is on before and after this feed, but off when the mark arrives.
+    let mut terminal = terminal(1, 5);
+    terminal.feed(b"a");
+    terminal.update_screen().unwrap();
+
+    terminal.feed("\x1b[?2027l\u{301}\x1b[?2027h".as_bytes());
+    let screen = terminal.update_screen().unwrap();
+    assert_eq!(screen.changed_rows(), [0]);
+    assert_eq!(screen.rows()[0].text(), "a\u{301}");
+}

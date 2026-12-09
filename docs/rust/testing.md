@@ -54,6 +54,9 @@ Anything that parses or encodes gets `proptest` properties:
 - **Never panics**: arbitrary bytes into a decoder return `Ok` or `Err`, never panic.
 - **Invariants**: resizing to any size keeps the cursor inside the grid.
 
+Commit the `.proptest-regressions` file proptest writes next to a failing test. It
+replays every saved case before generating new ones, so a found bug stays covered.
+
 ### 6. Snapshot-test complex output
 Use `insta` for outputs that are large but should be stable: rendered screen state after
 an escape sequence, parsed templates, CLI help text. Review snapshot changes like code;
