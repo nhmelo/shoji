@@ -90,11 +90,48 @@ impl Terminal {
     ///
     /// Any byte sequence is accepted: malformed or unsupported sequences are skipped.
     pub fn feed(&mut self, bytes: &[u8]) {
+        // While grapheme clustering is off, libghostty 1.0.2 joins a zero-width codepoint
+        // (a combining mark, say) to the cell before it without marking that cell's row
+        // dirty: `Terminal.print`'s zero-width branch skips the `cursorMarkDirty` its
+        // clustering branch makes. So when clustering may be off at any point in a feed
+        // that could carry such a codepoint (never ASCII), the next update reads every
+        // row. Clustering can only be off during a feed if it is off before or after it,
+        // or the feed itself mentions mode 2027: nothing else turns it off, and a reset
+        // turns it back on (see `configure`).
+        let non_ascii = !bytes.is_ascii();
+        let mut clustering_may_be_off = non_ascii
+            && (!self.grapheme_clustering() || bytes.windows(4).any(|window| window == b"2027"));
         // SAFETY: `raw` is a live handle (see the field). `bytes` is valid for reads for
         // the whole call, and libghostty doesn't keep the pointer. The callbacks it may
         // invoke only touch `effects`, which no Rust reference points to during the call.
         unsafe { sys::ghostty_terminal_vt_write(self.raw.as_ptr(), bytes.as_ptr(), bytes.len()) };
         self.effects_mut().resume_panic();
+        clustering_may_be_off |= non_ascii && !self.grapheme_clustering();
+        if clustering_may_be_off {
+            self.reader.read_every_row_next_update();
+        }
+    }
+
+    /// Whether grapheme clustering (mode 2027) is on.
+    fn grapheme_clustering(&self) -> bool {
+        self.mode(
+            GRAPHEME_CLUSTER_MODE,
+            "reading the grapheme clustering mode",
+        )
+    }
+
+    /// Whether `mode` is set.
+    fn mode(&self, mode: sys::GhosttyMode, action: &'static str) -> bool {
+        let mut config = sys::GhosttyTerminalModeConfig { mode, value: false };
+        // SAFETY: MODE reads and writes a `GhosttyTerminalModeConfig`.
+        unsafe {
+            self.get(
+                sys::GhosttyTerminalData::GHOSTTY_TERMINAL_DATA_MODE,
+                &mut config,
+                action,
+            );
+        }
+        config.value
     }
 
     /// Changes the terminal's size, reflowing the main screen's lines to the new width.
@@ -345,18 +382,7 @@ impl Terminal {
     ///
     /// Only if libghostty breaks its documented contract.
     pub fn encode_paste(&self, text: &str, out: &mut Vec<u8>) {
-        let mut mode = sys::GhosttyTerminalModeConfig {
-            mode: BRACKETED_PASTE_MODE,
-            value: false,
-        };
-        // SAFETY: MODE reads and writes a `GhosttyTerminalModeConfig`.
-        unsafe {
-            self.get(
-                sys::GhosttyTerminalData::GHOSTTY_TERMINAL_DATA_MODE,
-                &mut mode,
-                "reading the paste mode",
-            );
-        }
+        let bracketed = self.mode(BRACKETED_PASTE_MODE, "reading the paste mode");
         // libghostty edits the text in place as it encodes it.
         let mut data = text.as_bytes().to_vec();
         let encode = |data: &mut Vec<u8>, buf: &mut [u8], written: &mut usize| {
@@ -366,7 +392,7 @@ impl Terminal {
                 sys::ghostty_paste_encode(
                     data.as_mut_ptr().cast(),
                     data.len(),
-                    mode.value,
+                    bracketed,
                     buf.as_mut_ptr(),
                     buf.len(),
                     written,
