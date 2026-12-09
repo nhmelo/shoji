@@ -74,6 +74,21 @@ impl Screen {
         }
     }
 
+    /// Makes the spacer head that ends row `index` an empty narrow cell, keeping its
+    /// style, and records the row as changed.
+    pub(crate) fn clear_spacer_head(&mut self, index: u16) {
+        let last = self
+            .rows
+            .get_mut(usize::from(index))
+            .and_then(|row| row.cells.last_mut())
+            .expect("only a row that ends in a spacer head has one to clear");
+        assert_eq!(last.width, CellWidth::SpacerHead);
+        last.width = CellWidth::Narrow;
+        if let Err(position) = self.changed_rows.binary_search(&index) {
+            self.changed_rows.insert(position, index);
+        }
+    }
+
     pub(crate) fn set_cursor(&mut self, cursor: Cursor) {
         self.cursor = cursor;
     }
@@ -119,6 +134,13 @@ impl Row {
     #[must_use]
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// Whether the row's last cell is a [`CellWidth::SpacerHead`].
+    pub(crate) fn ends_in_spacer_head(&self) -> bool {
+        self.cells
+            .last()
+            .is_some_and(|cell| cell.width == CellWidth::SpacerHead)
     }
 
     /// Empties the row, keeping its allocations.
