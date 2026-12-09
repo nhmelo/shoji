@@ -142,6 +142,8 @@ impl ScreenReader {
         }
         if dirty != Dirty::GHOSTTY_RENDER_STATE_DIRTY_FALSE {
             self.read_dirty_rows(screen);
+            // SAFETY: the caller guarantees `terminal`.
+            unsafe { clear_unmarked_spacer_heads(terminal, screen) };
             // SAFETY: the render state is live.
             expect_success(unsafe { sys::ghostty_render_state_clean(self.state.as_ptr()) });
         }
@@ -393,6 +395,66 @@ impl ScreenReader {
             )
         }
     }
+}
+
+/// Clears the spacer heads in `screen` that `terminal` cleared without marking their rows
+/// dirty.
+///
+/// When a wide character that wrapped to the next row is overwritten, libghostty 1.0.2
+/// turns the spacer head it left at the end of the row above into an empty narrow cell,
+/// but marks only the row it wrote dirty (`Terminal.writeCell`). A write marks its own
+/// row, so this needs checking only in an update that found some row dirty, and only
+/// for rows that still end in a spacer head: one cell lookup each.
+///
+/// # Safety
+///
+/// `terminal` must be a live terminal handle that nothing else uses during the call.
+unsafe fn clear_unmarked_spacer_heads(terminal: sys::GhosttyTerminal, screen: &mut Screen) {
+    for y in 0..screen.rows().len() {
+        let row = &screen.rows()[y];
+        if !row.ends_in_spacer_head() {
+            continue;
+        }
+        let x = row.cells().len() - 1;
+        let x = u16::try_from(x).expect("a row has one cell per column, a u16");
+        let y = u16::try_from(y).expect("the screen has one row per terminal row, a u16");
+        // SAFETY: the caller guarantees `terminal`; the screen is the terminal's size.
+        if !unsafe { is_spacer_head(terminal, x, y) } {
+            screen.clear_spacer_head(y);
+        }
+    }
+}
+
+/// Whether the cell at (`x`, `y`) of `terminal`'s viewport is a spacer head.
+///
+/// # Safety
+///
+/// `terminal` must be a live terminal handle that nothing else uses during the call,
+/// and the cell must be on its screen.
+unsafe fn is_spacer_head(terminal: sys::GhosttyTerminal, x: u16, y: u16) -> bool {
+    let point = sys::GhosttyPoint {
+        tag: sys::GhosttyPointTag::GHOSTTY_POINT_TAG_VIEWPORT,
+        value: sys::GhosttyPointValue {
+            coordinate: sys::GhosttyPointCoordinate { x, y: u32::from(y) },
+        },
+    };
+    let mut grid_ref = sys::GhosttyGridRef {
+        node: std::ptr::null_mut(),
+        x: 0,
+        y: 0,
+    };
+    // SAFETY: the caller guarantees `terminal` and that the point is on its screen;
+    // `grid_ref` is a place for the reference, used before the terminal next changes.
+    expect_success(unsafe { sys::ghostty_terminal_grid_ref(terminal, point, &raw mut grid_ref) });
+    let mut raw: sys::GhosttyCell = 0;
+    // SAFETY: `grid_ref` was just filled in, and `raw` is a place for a `GhosttyCell`.
+    expect_success(unsafe { sys::ghostty_grid_ref_cell(&raw const grid_ref, &raw mut raw) });
+    let mut wide = sys::GhosttyCellWide::GHOSTTY_CELL_WIDE_NARROW;
+    // SAFETY: the wide property is a `GhosttyCellWide`.
+    expect_success(unsafe {
+        cell_get(raw, sys::GhosttyCellData::GHOSTTY_CELL_DATA_WIDE, &mut wide)
+    });
+    wide == sys::GhosttyCellWide::GHOSTTY_CELL_WIDE_SPACER_HEAD
 }
 
 /// Returns a render state that hasn't read any terminal yet, so its first update reads

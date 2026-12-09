@@ -60,6 +60,10 @@ const FRAGMENTS: &[&str] = &[
     "\x1b[4 q",
     "\x1b[6n",
     "\x1b]0;title\x07",
+    // Left and right margins, which move parts of rows.
+    "\x1b[?69h",
+    "\x1b[2;4s",
+    "\x1b[?69l",
     "\x1b[?2027l",
     "\x1b[?2027h",
 ];

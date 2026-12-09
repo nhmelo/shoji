@@ -178,3 +178,40 @@ fn combining_mark_joining_while_clustering_is_briefly_off_reports_its_row() {
     assert_eq!(screen.changed_rows(), [0]);
     assert_eq!(screen.rows()[0].text(), "a\u{301}");
 }
+
+#[test]
+fn writing_over_a_wrapped_wide_character_reports_the_row_it_wrapped_from() {
+    // `本` doesn't fit in row 0's last column, so it wraps and leaves a spacer head there.
+    let mut terminal = terminal(2, 5);
+    terminal.feed("abc日本日本".as_bytes());
+    let screen = terminal.update_screen().unwrap();
+    assert_eq!(
+        screen.rows()[0].cells().last().unwrap().width,
+        CellWidth::SpacerHead
+    );
+
+    // Overwriting the wide character's first column clears the spacer head too.
+    terminal.feed(b"\r ");
+    let screen = terminal.update_screen().unwrap();
+    assert_eq!(screen.changed_rows(), [0, 1]);
+    assert_eq!(
+        screen.rows()[0].cells().last().unwrap().width,
+        CellWidth::Narrow
+    );
+}
+
+#[test]
+fn writing_over_the_tail_of_a_wrapped_wide_character_reports_the_row_it_wrapped_from() {
+    let mut terminal = terminal(2, 5);
+    terminal.feed("abc日本日本".as_bytes());
+    terminal.update_screen().unwrap();
+
+    // Overwriting the second column of the wide character clears it and its spacer head.
+    terminal.feed(b"\x1b[2;2H ");
+    let screen = terminal.update_screen().unwrap();
+    assert_eq!(screen.changed_rows(), [0, 1]);
+    assert_eq!(
+        screen.rows()[0].cells().last().unwrap().width,
+        CellWidth::Narrow
+    );
+}
