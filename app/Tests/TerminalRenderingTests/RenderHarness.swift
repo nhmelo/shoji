@@ -18,7 +18,17 @@ struct RenderHarness {
     let library: any MTLLibrary
 
     /// The font every rendering test uses: present on every Mac.
-    static var font: CTFont { CTFontCreateWithName("Menlo" as CFString, 13, nil) }
+    ///
+    /// Made once, with its bold and italic faces, before any test draws. Core Text asks
+    /// the system font service (`fontd`) for them the first time, and many tests asking at
+    /// once have left it never answering. See docs/swift/testing.md.
+    // Safe to share: Core Text fonts are immutable, and Core Text documents them as usable
+    // from many threads at once.
+    nonisolated(unsafe) static let font: CTFont = {
+        let font = CTFontCreateWithName("Menlo" as CFString, 13, nil)
+        _ = TerminalFont(font, scale: 1)  // Looks up the bold and italic faces.
+        return font
+    }()
 
     init() throws {
         device = try #require(MTLCreateSystemDefaultDevice(), "this Mac has no Metal device")

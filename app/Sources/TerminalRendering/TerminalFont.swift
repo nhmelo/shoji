@@ -6,7 +6,7 @@ import Metal
 /// cell geometry it implies, and rasterizing graphemes into bitmaps.
 ///
 /// Everything is in device pixels, so a change of backing scale means a new
-/// `TerminalFont`, and new bitmaps for every glyph.
+/// `TerminalFont` from ``scaled(to:)``, and new bitmaps for every glyph.
 struct TerminalFont {
     /// The width of a cell.
     let cellWidth: Int
@@ -23,19 +23,39 @@ struct TerminalFont {
 
     /// Indexed by ``variantIndex(_:)``: regular, bold, italic, bold italic.
     private let variants: [CTFont]
+    /// The font's size in points; `variants` are this size times the backing scale.
+    private let pointSize: Double
 
     /// Creates the terminal font for `font`, at its point size, on a display with `scale`
     /// pixels per point.
+    ///
+    /// Finding the bold and italic faces waits on the system font service (`fontd`), which
+    /// has been seen never to answer, so do it once per font and use ``scaled(to:)`` for
+    /// other scales.
     init(_ font: CTFont, scale: Double) {
-        let regular = CTFontCreateCopyWithAttributes(
-            font, CTFontGetSize(font) * scale, nil, nil
-        )
-        variants = [
-            regular,
-            Self.variant(of: regular, traits: .traitBold),
-            Self.variant(of: regular, traits: .traitItalic),
-            Self.variant(of: regular, traits: [.traitBold, .traitItalic]),
+        let variants = [
+            font,
+            Self.variant(of: font, traits: .traitBold),
+            Self.variant(of: font, traits: .traitItalic),
+            Self.variant(of: font, traits: [.traitBold, .traitItalic]),
         ]
+        self.init(variants: variants, pointSize: CTFontGetSize(font), scale: scale)
+    }
+
+    /// This font on a display with `scale` pixels per point: the same faces at a new size,
+    /// with no font lookup.
+    func scaled(to scale: Double) -> TerminalFont {
+        TerminalFont(variants: variants, pointSize: pointSize, scale: scale)
+    }
+
+    /// Creates the terminal font from `variants`, indexed like ``variants``, drawn at
+    /// `pointSize` on a display with `scale` pixels per point.
+    private init(variants: [CTFont], pointSize: Double, scale: Double) {
+        self.pointSize = pointSize
+        self.variants = variants.map {
+            CTFontCreateCopyWithAttributes($0, pointSize * scale, nil, nil)
+        }
+        let regular = self.variants[0]
 
         let ascent = Int(CTFontGetAscent(regular).rounded(.up))
         let descent = Int(CTFontGetDescent(regular).rounded(.up))

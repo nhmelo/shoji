@@ -33,7 +33,6 @@ final class FrameRenderer {
     private let commandQueue: any MTLCommandQueue
     private let rectPipeline: any MTLRenderPipelineState
     private let glyphPipeline: any MTLRenderPipelineState
-    private let baseFont: CTFont
     private let maximumAtlasSize: Int
     private var atlas: GlyphAtlas
 
@@ -75,7 +74,6 @@ final class FrameRenderer {
         self.device = device
         self.commandQueue = commandQueue
         self.scale = scale
-        self.baseFont = font
         self.maximumAtlasSize = maximumAtlasSize
         rectPipeline = try Self.makePipeline(
             device: device, library: shaderLibrary, vertex: "rectVertex", fragment: "rectFragment"
@@ -99,7 +97,7 @@ final class FrameRenderer {
         // screen that alone overflows it draws with some glyphs missing instead of
         // rebuilding forever.
         if atlas.isFull {
-            resetAtlas()
+            replaceAtlas(font: atlas.font)
         }
     }
 
@@ -108,7 +106,7 @@ final class FrameRenderer {
     func setScale(_ scale: Double) {
         guard scale != self.scale else { return }
         self.scale = scale
-        resetAtlas()
+        replaceAtlas(font: atlas.font.scaled(to: scale))
     }
 
     /// Encodes a frame of the content into `target`, a texture in ``pixelFormat``.
@@ -194,11 +192,9 @@ final class FrameRenderer {
         )
     }
 
-    private func resetAtlas() {
-        atlas = GlyphAtlas(
-            font: TerminalFont(baseFont, scale: scale), device: device,
-            maximumSize: maximumAtlasSize
-        )
+    /// Replaces the atlas with an empty one for `font`, so every glyph is drawn again.
+    private func replaceAtlas(font: TerminalFont) {
+        atlas = GlyphAtlas(font: font, device: device, maximumSize: maximumAtlasSize)
         isContentBuilt = false
     }
 

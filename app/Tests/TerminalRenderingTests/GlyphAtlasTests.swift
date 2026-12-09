@@ -82,6 +82,33 @@ struct GlyphAtlasTests {
         #expect(single.underlineTop + single.lineThickness <= single.cellHeight)
         #expect(single.strikethroughTop < single.baseline)
     }
+
+    @Test(arguments: [1.5, 2])
+    func aRescaledFontMatchesOneMadeAtThatScale(scale: Double) {
+        let rescaled = TerminalFont(RenderHarness.font, scale: 1).scaled(to: scale)
+        let direct = TerminalFont(RenderHarness.font, scale: scale)
+
+        #expect(Self.geometry(of: rescaled) == Self.geometry(of: direct))
+        // Identical bitmaps show each style draws in the same face at the same size.
+        let styles: [CellStyle] = [[], .bold, .italic, [.bold, .italic]]
+        for style in styles {
+            let mine = rescaled.rasterize("g", style: style, isWide: false)
+            let theirs = direct.rasterize("g", style: style, isWide: false)
+            #expect(Self.placement(of: mine) == Self.placement(of: theirs))
+            #expect(mine.pixels == theirs.pixels, "style \(style.rawValue)")
+        }
+    }
+
+    private static func geometry(of font: TerminalFont) -> [Int] {
+        [
+            font.cellWidth, font.cellHeight, font.baseline, font.underlineTop,
+            font.strikethroughTop, font.lineThickness,
+        ]
+    }
+
+    private static func placement(of bitmap: GlyphBitmap) -> [Int] {
+        [bitmap.width, bitmap.height, bitmap.left, bitmap.top]
+    }
 }
 
 struct ShelfPackerTests {

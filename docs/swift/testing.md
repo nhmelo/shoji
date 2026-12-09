@@ -69,6 +69,7 @@ to the tests (`app/Tests/TerminalRenderingTests/References/`); updates are revie
 - On failure, the rendering is written to `target/render-tests/` to compare by eye.
 - To record new references, run `SHOJI_RECORD_REFERENCES=1 cargo xtask test`, then look at every changed image before committing it.
 - Assert exact pixels instead (colors at known points, one rendering against another) when the behavior allows it, as the scrolling and background tests do.
+- Make fonts through `RenderHarness.font`. It is a constant that also looks up the bold and italic faces, so the process's first font requests come from one thread. When a dozen tests made their first Core Text calls at once, `fontd` (the system font service) sometimes stopped answering the test process, and every test thread waited forever in a synchronous XPC call: about 1 parallel run in 10 on macOS 27.0.1, none in 100 serial runs, and none in 100 parallel runs with this constant. If a run hangs again, `sample` the `swiftpm-testing-helper` process and look for threads in `-[XTypeXPCClient run:errorHandler:]`.
 
 ## Red flags
 

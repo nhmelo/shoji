@@ -117,6 +117,19 @@ struct FrameRendererTests {
         #expect(replaced == (try harness.render(second.snapshot)))
     }
 
+    @Test func aScaleChangeDrawsAsIfMadeAtTheNewScale() throws {
+        let renderer = try harness.makeRenderer(scale: 1)
+        renderer.show(Self.styledText)
+        let (width, height) = harness.pixelSize(of: Self.styledText.size, scale: 1)
+        _ = try harness.render(with: renderer, width: width, height: height)
+
+        renderer.setScale(2)
+        let (doubleWidth, doubleHeight) = harness.pixelSize(of: Self.styledText.size, scale: 2)
+        let rescaled = try harness.render(with: renderer, width: doubleWidth, height: doubleHeight)
+
+        #expect(rescaled == (try harness.render(Self.styledText, scale: 2)))
+    }
+
     @Test func refusesAFrameWhileTheGPUHoldsEverySlot() async throws {
         let renderer = try harness.makeRenderer()
         renderer.show(Self.styledText)
