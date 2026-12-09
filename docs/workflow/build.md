@@ -149,8 +149,12 @@ daemon that holds your real shells.
 ### 6. One build, one identity
 `xtask` stamps a **build id** into the bundle's `Info.plist` (`ShojiBuildID`): the version,
 the commit, and `.dirty` if the tree had uncommitted changes, e.g. `0.1.0+3f2a9c1b7d04`.
-The daemon and CLI will carry the same id, and the protocol handshake will compare them,
-so a mismatched app and daemon are detected instead of silently mixed.
+The daemon and CLI carry the same id, and their default channel, compiled in from
+`SHOJI_BUILD_ID` and `SHOJI_CHANNEL`, which `xtask` sets for every build and test run
+(`shoji-protocol`'s `BUILD_ID` and `DEFAULT_CHANNEL`; a plain `cargo build` gets the crate
+version and `dev`). Both sides send their ids in the handshake, and the app says so when
+it's connected to a daemon of another build, so a mismatched pair is noticed instead of
+silently mixed.
 
 ### 7. Local builds are ad-hoc signed
 `codesign --sign -` and `codesign --verify --strict` on every build. Developer ID

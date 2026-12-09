@@ -276,7 +276,8 @@ impl Workspace {
         output::step(&format!("Building shoji {build_id} ({options})"));
 
         let app_executable = self.build_swift_app(toolchain, options.profile)?;
-        let (daemon_executable, cli_executable) = self.build_rust_helpers(options.profile)?;
+        let (daemon_executable, cli_executable) =
+            self.build_rust_helpers(&build_id, options.channel, options.profile)?;
         let shader_library = shaders::compile(toolchain, &self.root)?;
         let spec = BundleSpec {
             channel: options.channel,
@@ -304,18 +305,24 @@ impl Workspace {
     }
 
     fn run_tests(&self, toolchain: &Toolchain) -> Result<(), Error> {
+        // Tested with the stamp a dev build gets, so building the bundle afterwards
+        // doesn't rebuild what the tests built.
+        let build_id = BuildId::read(&self.root)?;
         output::step("Testing Rust");
-        toolchain
-            .cargo_tool(CargoTool::Nextest)
-            .args(["run", "--workspace", "--locked"])
-            .current_dir(&self.root)
-            .run()?;
-        self.cargo()
+        stamp(
+            toolchain.cargo_tool(CargoTool::Nextest),
+            &build_id,
+            Channel::Dev,
+        )
+        .args(["run", "--workspace", "--locked"])
+        .current_dir(&self.root)
+        .run()?;
+        stamp(self.cargo(), &build_id, Channel::Dev)
             .args(["test", "--doc", "--workspace", "--locked"])
             .run()?;
 
         let shader_library = shaders::compile(toolchain, &self.root)?;
-        let (daemon, _) = self.build_rust_helpers(Profile::Debug)?;
+        let (daemon, _) = self.build_rust_helpers(&build_id, Channel::Dev, Profile::Debug)?;
         output::step("Testing Swift");
         // Building first keeps a slow cold build out of the tests' time limit.
         toolchain
@@ -348,9 +355,15 @@ impl Workspace {
         Ok(PathBuf::from(bin_dir).join(PRODUCT))
     }
 
-    /// Builds the daemon and CLI executables and returns their paths, in that order.
-    fn build_rust_helpers(&self, profile: Profile) -> Result<(PathBuf, PathBuf), Error> {
-        let mut cargo = self.cargo().args([
+    /// Builds the daemon and CLI executables, stamped with `build_id` and `channel`, and
+    /// returns their paths, in that order.
+    fn build_rust_helpers(
+        &self,
+        build_id: &BuildId,
+        channel: Channel,
+        profile: Profile,
+    ) -> Result<(PathBuf, PathBuf), Error> {
+        let mut cargo = stamp(self.cargo(), build_id, channel).args([
             "build",
             "--locked",
             "--package",
@@ -386,6 +399,14 @@ impl Workspace {
         let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
         Invocation::new(cargo).current_dir(&self.root)
     }
+}
+
+/// `cargo`, with the build id and channel that `shoji-protocol` compiles into the daemon
+/// and CLI (its `BUILD_ID` and `DEFAULT_CHANNEL`).
+fn stamp(cargo: Invocation, build_id: &BuildId, channel: Channel) -> Invocation {
+    cargo
+        .env("SHOJI_BUILD_ID", build_id.to_string())
+        .env("SHOJI_CHANNEL", channel.name())
 }
 
 /// Removes `dir` and everything in it, if it exists.

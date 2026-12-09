@@ -11,8 +11,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use shoji_protocol::{
-    Channel, ClientHello, ClientMessage, DaemonMessage, DaemonPaths, FrameReader, PROTOCOL_VERSION,
-    Reply, Request, client_message, daemon_message, reply, request, write_frame,
+    BUILD_ID, Channel, ClientHello, ClientMessage, DaemonMessage, DaemonPaths, FrameReader,
+    PROTOCOL_VERSION, Reply, Request, client_message, daemon_message, reply, request, write_frame,
 };
 use tracing::debug;
 
@@ -103,7 +103,7 @@ impl Connection {
     fn handshake(&mut self) -> Result<(), Error> {
         self.send(client_message::Message::Hello(ClientHello {
             version: Some(PROTOCOL_VERSION),
-            build_id: env!("CARGO_PKG_VERSION").to_owned(),
+            build_id: BUILD_ID.to_owned(),
             client_name: "shoji".to_owned(),
         }))?;
         match self.receive()? {

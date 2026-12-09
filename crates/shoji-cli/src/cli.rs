@@ -14,8 +14,8 @@ use std::str::FromStr;
 
 use clap::{Args, Parser, Subcommand};
 use shoji_protocol::{
-    CapturePane, Channel, CreateSession, GridSize, KeyEvent, KillPane, KillSession, ListSessions,
-    Modifiers, PaneSpec, ResizePane, SendInput, request, send_input,
+    CapturePane, Channel, CreateSession, DEFAULT_CHANNEL, GridSize, KeyEvent, KillPane,
+    KillSession, ListSessions, Modifiers, PaneSpec, ResizePane, SendInput, request, send_input,
 };
 use tracing::level_filters::LevelFilter;
 
@@ -34,7 +34,7 @@ pub struct Cli {
     json: bool,
 
     /// Which installation's daemon to use: dev or release.
-    #[arg(long, global = true, value_name = "CHANNEL", default_value = "dev")]
+    #[arg(long, global = true, value_name = "CHANNEL", default_value = DEFAULT_CHANNEL)]
     channel: Channel,
 
     /// The least severe diagnostics to print on standard error: off, error, warn,

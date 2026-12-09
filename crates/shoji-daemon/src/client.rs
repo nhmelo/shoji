@@ -16,8 +16,8 @@ use std::time::Duration;
 
 use prost::Message;
 use shoji_protocol::{
-    self as wire, FrameError, FrameReader, MAX_FRAME_BYTES, PROTOCOL_VERSION, client_message,
-    daemon_message, event, reply, request,
+    self as wire, BUILD_ID, FrameError, FrameReader, MAX_FRAME_BYTES, PROTOCOL_VERSION,
+    client_message, daemon_message, event, reply, request,
 };
 use shoji_vt::{Cursor, GridSize};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -35,9 +35,6 @@ use crate::wire::{
     wire_exit_status, wire_row, wire_session, wire_size,
 };
 use crate::{Pane, PaneId, PaneStatus, ScreenUpdate, ScreenVersion};
-
-/// The daemon's build, as it introduces itself to clients.
-pub(crate) const BUILD_ID: &str = env!("CARGO_PKG_VERSION");
 
 /// How long a client has to say hello after connecting.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);

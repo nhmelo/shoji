@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use anyhow::Context;
 use clap::Parser;
 use shoji_daemon::{Daemon, DaemonLock, init_logging, mark_inherited_fds_cloexec};
-use shoji_protocol::{Channel, DaemonPaths};
+use shoji_protocol::{BUILD_ID, Channel, DEFAULT_CHANNEL, DaemonPaths};
 use tokio::signal::unix::{SignalKind, signal};
 use tracing::info;
 use tracing::level_filters::LevelFilter;
@@ -15,7 +15,7 @@ use tracing::level_filters::LevelFilter;
 #[command(version)]
 struct Args {
     /// Which installation this daemon serves: dev or release.
-    #[arg(long, default_value = "dev")]
+    #[arg(long, default_value = DEFAULT_CHANNEL)]
     channel: Channel,
     /// Keep the lock and socket here instead of the channel's usual place.
     #[arg(long, requires = "log_dir")]
@@ -49,7 +49,7 @@ fn main() -> anyhow::Result<()> {
 async fn run(channel: Channel, paths: &DaemonPaths) -> anyhow::Result<()> {
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
-    info!(%channel, pid = std::process::id(), version = env!("CARGO_PKG_VERSION"), "daemon started");
+    info!(%channel, pid = std::process::id(), build = BUILD_ID, "daemon started");
     let daemon = Daemon::bind(paths)?;
     daemon
         .run(async {
