@@ -6,7 +6,11 @@
 use std::ffi::OsStr;
 use std::io::Write as _;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use rustix::process::{Pid, Signal};
 
 use crate::Error;
 use crate::output;
@@ -78,6 +82,59 @@ impl Invocation {
                 status,
             })
         }
+    }
+
+    /// Like [`run`](Self::run), but stops the program if it's still running after `limit`.
+    ///
+    /// A hung program would otherwise stall the build with no output. Stopping it
+    /// interrupts it first, as Ctrl-C does, so it can take its own child processes
+    /// down. A program that ignores that for [`INTERRUPT_GRACE`] is killed, but any
+    /// children it has are not.
+    ///
+    /// # Errors
+    ///
+    /// As [`run`](Self::run), plus [`Error::TimedOut`] if the limit passes.
+    pub(crate) fn run_within(mut self, limit: Duration) -> Result<(), Error> {
+        output::command(&self.display);
+        let mut child = self
+            .command
+            .spawn()
+            .map_err(|source| self.spawn_error(source))?;
+        let finished = wait_until(&mut child, Instant::now() + limit)
+            .map_err(|source| self.spawn_error(source))?;
+        let Some(status) = finished else {
+            self.stop(&mut child)?;
+            return Err(Error::TimedOut {
+                command: self.display,
+                limit,
+            });
+        };
+        if status.success() {
+            Ok(())
+        } else {
+            Err(Error::CommandFailed {
+                command: self.display,
+                status,
+            })
+        }
+    }
+
+    /// Interrupts `child`, then kills it if it hasn't exited after [`INTERRUPT_GRACE`].
+    fn stop(&self, child: &mut Child) -> Result<(), Error> {
+        let pid = Pid::from_child(child);
+        // It may exit between the last poll and now; then there's nothing to interrupt.
+        if let Err(errno) = rustix::process::kill_process(pid, Signal::INT)
+            && errno != rustix::io::Errno::SRCH
+        {
+            return Err(self.spawn_error(errno.into()));
+        }
+        let exited = wait_until(child, Instant::now() + INTERRUPT_GRACE)
+            .map_err(|source| self.spawn_error(source))?;
+        if exited.is_none() {
+            child.kill().map_err(|source| self.spawn_error(source))?;
+            child.wait().map_err(|source| self.spawn_error(source))?;
+        }
+        Ok(())
     }
 
     /// Runs the program quietly with `input` as its standard input, and returns its
@@ -154,6 +211,30 @@ impl Invocation {
     }
 }
 
+/// How long a program [`Invocation::run_within`] interrupts has to exit before it's killed.
+const INTERRUPT_GRACE: Duration = if cfg!(test) {
+    Duration::from_secs(1)
+} else {
+    Duration::from_secs(10)
+};
+
+/// Waits for `child` to exit, giving up at `deadline`.
+///
+/// Returns how it exited, or `None` if it's still running at the deadline.
+fn wait_until(child: &mut Child, deadline: Instant) -> std::io::Result<Option<ExitStatus>> {
+    const POLL_INTERVAL: Duration = Duration::from_millis(50);
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(Some(status));
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return Ok(None);
+        }
+        thread::sleep(POLL_INTERVAL.min(deadline - now));
+    }
+}
+
 /// Renders an argument for display, quoting it if it contains spaces.
 fn quoted(arg: &OsStr) -> String {
     let text = arg.to_string_lossy();
@@ -192,6 +273,46 @@ mod tests {
             error,
             Error::CommandFailed { ref command, .. } if command == "/usr/bin/false"
         ));
+    }
+
+    #[test]
+    fn run_within_lets_a_quick_program_finish() {
+        Invocation::new("/usr/bin/true")
+            .run_within(Duration::from_secs(10))
+            .unwrap();
+    }
+
+    #[test]
+    fn run_within_stops_a_program_that_outlives_its_limit() {
+        let started = Instant::now();
+        let error = Invocation::new("/bin/sleep")
+            .arg("60")
+            .run_within(Duration::from_millis(200))
+            .unwrap_err();
+        assert!(matches!(error, Error::TimedOut { ref command, .. } if command == "/bin/sleep 60"));
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "an interrupted program stops without waiting out the grace period"
+        );
+    }
+
+    #[test]
+    fn run_within_kills_a_program_that_ignores_interrupts() {
+        let started = Instant::now();
+        let error = Invocation::new("/bin/sh")
+            .args(["-c", "trap '' INT; exec sleep 60"])
+            .run_within(Duration::from_millis(200))
+            .unwrap_err();
+        assert!(matches!(error, Error::TimedOut { .. }));
+        assert!(started.elapsed() < INTERRUPT_GRACE + Duration::from_secs(5));
+    }
+
+    #[test]
+    fn run_within_reports_a_failure_as_a_failure() {
+        let error = Invocation::new("/usr/bin/false")
+            .run_within(Duration::from_secs(10))
+            .unwrap_err();
+        assert!(matches!(error, Error::CommandFailed { .. }));
     }
 
     #[test]

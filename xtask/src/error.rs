@@ -3,6 +3,7 @@
 use std::io;
 use std::path::PathBuf;
 use std::process::ExitStatus;
+use std::time::Duration;
 
 /// Why a task stopped.
 #[derive(Debug, thiserror::Error)]
@@ -30,6 +31,16 @@ pub enum Error {
         command: String,
         /// How the program exited.
         status: ExitStatus,
+    },
+
+    /// An external program was still running when its time limit passed, so it was
+    /// stopped. Its output so far shows where it got to.
+    #[error("`{command}` was stopped after running for {limit:?}")]
+    TimedOut {
+        /// The full command line.
+        command: String,
+        /// How long it was allowed to run.
+        limit: Duration,
     },
 
     /// An external program succeeded but printed something we couldn't interpret.

@@ -1,0 +1,7 @@
+# Settings for `cargo nextest`, which `cargo xtask check` and `cargo xtask test` use.
+
+[profile.default]
+# The slowest test takes under two seconds. One that runs for two minutes is hung,
+# for example blocked in a system call, so nextest kills it and reports it by name
+# instead of stalling the whole run.
+slow-timeout = { period = "30s", terminate-after = 4 }

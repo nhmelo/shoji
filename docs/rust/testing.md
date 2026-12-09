@@ -18,6 +18,9 @@
 ### 1. Run with nextest
 `cargo nextest run --workspace` runs each test in its own process, which isolates
 failures and runs in parallel. Doc tests run separately: `cargo test --doc --workspace`.
+A test still running after 2 minutes counts as hung: nextest kills it and fails the run
+(`slow-timeout` in `.config/nextest.toml`). Keep tests well under that; the slowest take
+about a second.
 
 ### 2. Name tests for behavior
 ```rust

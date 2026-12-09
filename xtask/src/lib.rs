@@ -18,6 +18,7 @@ mod vendored;
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 pub use build_id::{Channel, Profile};
 pub use error::Error;
@@ -27,6 +28,13 @@ use build_id::BuildId;
 use bundle::BundleSpec;
 use process::Invocation;
 use toolchain::{CargoTool, SANITIZER_TOOLCHAIN, Toolchain};
+
+/// How long the Swift tests may run before they count as hung and are stopped.
+///
+/// They take about a second; a test blocked in a system call would otherwise stall
+/// the check forever. Rust tests get the same protection per test from nextest's
+/// `slow-timeout` in `.config/nextest.toml`.
+const SWIFT_TEST_LIMIT: Duration = Duration::from_mins(5);
 
 /// What to build: which installation the build belongs to, and how to optimize it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -301,12 +309,18 @@ impl Workspace {
 
         let shader_library = shaders::compile(toolchain, &self.root)?;
         output::step("Testing Swift");
+        // Building first keeps a slow cold build out of the tests' time limit.
         toolchain
             .xcrun("swift")
-            .arg("test")
+            .args(["build", "--build-tests"])
+            .args(swift_package_args(&self.root, Profile::Debug))
+            .run()?;
+        toolchain
+            .xcrun("swift")
+            .args(["test", "--skip-build"])
             .args(swift_package_args(&self.root, Profile::Debug))
             .env(shaders::LIBRARY_ENV, shader_library)
-            .run()
+            .run_within(SWIFT_TEST_LIMIT)
     }
 
     /// Builds the Swift app executable and returns its path.

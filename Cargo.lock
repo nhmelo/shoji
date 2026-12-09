@@ -1219,6 +1219,7 @@ dependencies = [
  "prost-build",
  "prost-types",
  "protox",
+ "rustix",
  "sha2",
  "thiserror",
 ]

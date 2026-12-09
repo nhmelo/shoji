@@ -34,7 +34,7 @@ Everything goes through `cargo xtask` (a Cargo alias for the `xtask` crate):
 | `cargo xtask build [--release] [--channel dev\|release]` | Builds and signs `target/bundle/<channel>-<profile>/shoji.app` |
 | `cargo xtask run [--release]` | Builds, then opens the app |
 | `cargo xtask codegen` | Regenerates committed [generated code](#generated-code) |
-| `cargo xtask test` | All Rust and Swift tests |
+| `cargo xtask test` | All Rust and Swift tests. A hung test fails the run instead of stalling it: nextest kills any Rust test still running after 2 minutes (`.config/nextest.toml`), and the Swift tests are stopped if they run for 5 minutes in all (`SWIFT_TEST_LIMIT` in `xtask/src/lib.rs`) |
 | `cargo xtask sanitize` | All Rust tests under AddressSanitizer, with the pinned nightly; for changes to `unsafe` or FFI code ([unsafe-and-ffi](../rust/unsafe-and-ffi.md#9-test-unsafe-code-harder)) |
 | `cargo xtask fuzz [--seconds N]` | Every [fuzz target](../rust/testing.md#fuzzing) for N seconds each (default 60); for changes to code that parses outside bytes |
 | `cargo xtask check` | Everything in the [definition of done](definition-of-done.md): formatting, generated code freshness, lints, `cargo deny`, tests, and a full build. CI runs exactly this. |

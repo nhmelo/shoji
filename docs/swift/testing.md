@@ -49,6 +49,7 @@ fix the shared state instead of serializing.
 - Verify that events happen with `confirmation(expectedCount:)`, not with sleeps.
 - Inject time: types that wait or debounce take a `some Clock<Duration>`, and tests pass a controllable test clock.
 - Wait on conditions with a timeout. Never `Task.sleep` to "give it time".
+- A test blocked in a synchronous call can't be cancelled, so `cargo xtask test` stops the whole Swift run if it takes 5 minutes. When that happens, find the blocked test with `sample` on the test helper process before rerunning.
 
 ### 5. Test models headlessly
 `WorkspaceModel` logic (layout math, focus rules, intent handling, reconnection behavior) is
