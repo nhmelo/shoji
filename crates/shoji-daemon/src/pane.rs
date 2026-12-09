@@ -38,6 +38,10 @@ const REQUEST_QUEUE: usize = 16;
 /// terminfo entry.
 const TERM: &str = "xterm-256color";
 
+/// What panes tell programs about colors, as `COLORTERM`: they draw 24-bit color, which
+/// `TERM` can't say, so tools that check this use it instead of 256 colors.
+const COLORTERM: &str = "truecolor";
+
 /// Identifies a pane within the daemon. Its program sees it as `SHOJI_PANE`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PaneId(pub u64);
@@ -61,8 +65,8 @@ pub struct PaneSpec {
     /// The working directory to start it in.
     pub cwd: PathBuf,
     /// Its environment. Nothing else is inherited from the daemon: the program sees only
-    /// these variables, plus `TERM` (`xterm-256color`, the terminal panes emulate) and
-    /// `SHOJI_PANE` (the pane's id), which take precedence.
+    /// these variables, plus `TERM` (`xterm-256color`, the terminal panes emulate),
+    /// `COLORTERM` (`truecolor`) and `SHOJI_PANE` (the pane's id), which take precedence.
     pub env: Vec<(OsString, OsString)>,
 }
 
@@ -192,6 +196,7 @@ impl Pane {
             .env_clear()
             .envs(spec.env.iter().map(|(name, value)| (name, value)))
             .env("TERM", TERM)
+            .env("COLORTERM", COLORTERM)
             .env("SHOJI_PANE", id.to_string());
         let (pty, process) = pty::spawn(command, size).map_err(|source| SpawnError::Process {
             program: spec.program.clone(),

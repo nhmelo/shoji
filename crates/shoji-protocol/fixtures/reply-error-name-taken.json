@@ -1,0 +1,12 @@
+{
+  "reply": {
+    "requestId": "7",
+    "error": {
+      "code": "ERROR_CODE_NAME_TAKEN",
+      "message": "a session named \"work\" already exists",
+      "details": {
+        "name": "work"
+      }
+    }
+  }
+}

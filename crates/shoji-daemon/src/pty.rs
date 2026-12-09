@@ -313,6 +313,11 @@ impl Process {
         match rustix::process::kill_process_group(self.pid, signal) {
             // ESRCH: the whole group is gone already.
             Ok(()) | Err(Errno::SRCH) => {}
+            // EPERM: no process in the group took the signal. After the program exited,
+            // that's macOS's answer when all that's left is exited processes not yet
+            // reaped, the program among them, or processes the daemon may not signal
+            // (another user's), which nothing here could end anyway.
+            Err(Errno::PERM) if self.status.is_some() => {}
             Err(error) => warn!(%error, ?signal, "can't signal the process group"),
         }
     }
@@ -328,10 +333,40 @@ impl Drop for Process {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use tracing::{Event, Level, Subscriber};
+    use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
+
     use super::*;
 
     fn size() -> GridSize {
         GridSize::new(24, 80).expect("nonzero")
+    }
+
+    /// Counts the warnings and errors logged while it's the thread's subscriber.
+    #[derive(Clone, Default)]
+    struct Warnings(Arc<AtomicUsize>);
+
+    impl<S: Subscriber> Layer<S> for Warnings {
+        fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
+            if *event.metadata().level() <= Level::WARN {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_program_that_exits_on_hangup_terminates_without_warnings() {
+        let warnings = Warnings::default();
+        let _subscriber =
+            tracing::subscriber::set_default(tracing_subscriber::registry().with(warnings.clone()));
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "exec sleep 1000"]).env_clear();
+        let (_pty, process) = spawn(command, size()).expect("spawns");
+        process.terminate().await;
+        assert_eq!(warnings.0.load(Ordering::Relaxed), 0);
     }
 
     #[tokio::test]

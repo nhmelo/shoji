@@ -507,6 +507,38 @@ async fn killing_is_idempotent_and_ends_the_session_with_its_last_pane() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn session_names_are_unique_until_their_session_ends() {
+    let daemon = TestDaemon::start();
+    let mut client = daemon.connect().await;
+    let first = client.create("work", "sleep 1000").await;
+
+    let create = |name: &str| {
+        request::Body::CreateSession(wire::CreateSession {
+            name: name.into(),
+            ..wire::CreateSession::default()
+        })
+    };
+    let error = client.error(create("work")).await;
+    assert_eq!(code(&error), ErrorCode::NameTaken, "{error:?}");
+    assert_eq!(error.details.get("name").map(String::as_str), Some("work"));
+    let error = client.error(create("7")).await;
+    assert_eq!(code(&error), ErrorCode::InvalidRequest, "{error:?}");
+
+    let unnamed = client.create("", "sleep 1000").await;
+    let also_unnamed = client.create("", "sleep 1000").await;
+    assert_eq!(unnamed.name, unnamed.id.to_string());
+    assert_eq!(also_unnamed.name, also_unnamed.id.to_string());
+
+    client
+        .ok(request::Body::KillSession(wire::KillSession {
+            session_id: first.id,
+        }))
+        .await;
+    assert_eq!(client.create("work", "sleep 1000").await.name, "work");
+    daemon.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn resize_reaches_the_program_and_bad_sizes_are_refused() {
     let daemon = TestDaemon::start();
     let mut client = daemon.connect().await;

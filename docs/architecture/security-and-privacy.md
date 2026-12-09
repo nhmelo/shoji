@@ -46,8 +46,8 @@ and `shojid` marks any descriptor it inherited close-on-exec at startup), and an
 the daemon builds for each pane. It starts from the user's account (`HOME`, `USER`,
 `LOGNAME` and `SHELL` from the user database), the system's default `PATH`, and
 `LC_CTYPE=UTF-8` unless the client sets a locale; then come the variables the client asked
-for, which win; last are two the daemon always sets: `TERM=xterm-256color` and
-`SHOJI_PANE`, the pane's id. Nothing from the daemon's own environment leaks through.
+for, which win; last are three the daemon always sets: `TERM=xterm-256color`,
+`COLORTERM=truecolor` and `SHOJI_PANE`, the pane's id. Nothing from the daemon's own environment leaks through.
 `shoji new-session` asks for its own `PATH`, `LANG` and `LC_*` variables, so commands are
 found and speak the same language as they would there, plus those given with `-e`;
 never the rest of its environment, which describes the terminal it runs in.

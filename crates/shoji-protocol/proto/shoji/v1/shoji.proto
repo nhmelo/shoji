@@ -152,6 +152,8 @@ enum ErrorCode {
   // The daemon doesn't carry out this kind of request, such as one from a later minor
   // version than the daemon's.
   ERROR_CODE_UNSUPPORTED = 9;
+  // Another session already has this name.
+  ERROR_CODE_NAME_TAKEN = 10;
 }
 
 // A screen's dimensions. Both are at least 1 and at most 1024.
@@ -212,7 +214,9 @@ message PaneSpec {
 
 // Creates a session with one pane. Answered with the new `Session`.
 message CreateSession {
-  // The session's name. Empty lets the daemon choose one.
+  // The session's name: no other session's, and not only digits, since those are the
+  // names the daemon gives sessions created without one (their id). Empty lets the
+  // daemon choose.
   string name = 1;
   PaneSpec pane = 2;
   // The pane's initial size. Unset is 24 rows by 80 columns.

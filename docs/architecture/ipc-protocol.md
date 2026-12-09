@@ -63,6 +63,10 @@ Treat every change to it as an API change.
   second hello, closes the connection: without a request id there's no reply to send.
 - **Ids.** Session and pane ids are never reused while the daemon runs. A killed pane is
   `ERROR_CODE_PANE_EXITED`; `ERROR_CODE_PANE_NOT_FOUND` means no pane ever had the id.
+- **Names.** No two sessions share a name; creating one with a name in use is
+  `ERROR_CODE_NAME_TAKEN`, and the name is free again once its session ends. A session
+  created without a name is named by its id, so a name of only digits is
+  `ERROR_CODE_INVALID_REQUEST`.
 - **Events.** After `Attach`'s reply, the client gets the pane's events: a `ScreenUpdate`
   when rows, the cursor or the size change (all rows the first time), `TitleChanged`
   (also on attach, if the program set a title), and `PaneExited` (also on attach, if it

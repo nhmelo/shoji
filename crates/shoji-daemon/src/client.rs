@@ -242,9 +242,7 @@ impl Connection {
                     .pane_spec(&pane.command, &pane.working_directory, pane.environment)
                     .map_err(|error| RequestError::invalid(error.to_string()))?;
                 let size = grid_size_or_default(create.size)?;
-                let session = sessions
-                    .create(name, &spec, size)
-                    .map_err(|error| RequestError::from_spawn(&error))?;
+                let session = sessions.create(name, &spec, size)?;
                 Ok(reply::Result::Session(wire_session(session)))
             }
             Body::KillSession(kill) => {

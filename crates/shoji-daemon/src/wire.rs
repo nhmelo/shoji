@@ -13,7 +13,7 @@ use shoji_vt::{
     Style, Underline,
 };
 
-use crate::sessions::{LookupError, PaneInfo, SessionInfo};
+use crate::sessions::{CreateError, LookupError, PaneInfo, SessionInfo};
 use crate::{ExitStatus, PaneError, PaneId, PaneStatus, SpawnError};
 
 /// The largest number of rows or columns a pane can have, which bounds what a client
@@ -77,6 +77,18 @@ impl std::fmt::Display for RequestError {
     }
 }
 
+impl From<CreateError> for RequestError {
+    fn from(error: CreateError) -> Self {
+        match error {
+            CreateError::NameTaken(ref name) => {
+                Self::new(wire::ErrorCode::NameTaken, error.to_string()).with("name", name)
+            }
+            CreateError::NameIsNumber => Self::invalid(error.to_string()),
+            CreateError::Spawn(error) => Self::from_spawn(&error),
+        }
+    }
+}
+
 impl From<LookupError> for RequestError {
     fn from(error: LookupError) -> Self {
         match error {
@@ -112,7 +124,7 @@ impl RequestError {
     }
 
     /// The error for a pane that couldn't be started.
-    pub(crate) fn from_spawn(error: &SpawnError) -> Self {
+    fn from_spawn(error: &SpawnError) -> Self {
         let mut message = error.to_string();
         if let Some(source) = std::error::Error::source(error) {
             message = format!("{message}: {source}");

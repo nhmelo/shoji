@@ -346,6 +346,17 @@ fn reply_samples() -> Vec<(&'static str, Sample)> {
                 }),
             ),
         ),
+        (
+            "reply-error-name-taken",
+            reply(
+                7,
+                R::Error(Error {
+                    code: ErrorCode::NameTaken.into(),
+                    message: "a session named \"work\" already exists".into(),
+                    details: [("name".into(), "work".into())].into(),
+                }),
+            ),
+        ),
         ("reply-done", reply(5, R::Done(Done {}))),
         (
             "reply-sessions",

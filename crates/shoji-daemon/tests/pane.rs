@@ -196,12 +196,12 @@ async fn all_output_is_on_screen_by_the_time_the_exit_is() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn program_sees_only_its_environment_and_the_pane_id() {
-    let script = "echo \"pane=$SHOJI_PANE term=$TERM home=${HOME-unset} path=$PATH\"; sleep 1000";
+    let script = "echo \"pane=$SHOJI_PANE term=$TERM colors=$COLORTERM home=${HOME-unset} path=$PATH\"; sleep 1000";
     let pane = shell(7, script, &[]);
     Mirror::new()
         .wait_for_text(
             &pane,
-            "pane=7 term=xterm-256color home=unset path=/bin:/usr/bin",
+            "pane=7 term=xterm-256color colors=truecolor home=unset path=/bin:/usr/bin",
         )
         .await;
     pane.close().await;

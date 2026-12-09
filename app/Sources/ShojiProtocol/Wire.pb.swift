@@ -67,6 +67,9 @@ public nonisolated enum WireErrorCode: SwiftProtobuf.Enum, Swift.CaseIterable {
   /// The daemon doesn't carry out this kind of request, such as one from a later minor
   /// version than the daemon's.
   case unsupported // = 9
+
+  /// Another session already has this name.
+  case nameTaken // = 10
   case UNRECOGNIZED(Int)
 
   public init() {
@@ -85,6 +88,7 @@ public nonisolated enum WireErrorCode: SwiftProtobuf.Enum, Swift.CaseIterable {
     case 7: self = .historyChanged
     case 8: self = .internal
     case 9: self = .unsupported
+    case 10: self = .nameTaken
     default: self = .UNRECOGNIZED(rawValue)
     }
   }
@@ -101,6 +105,7 @@ public nonisolated enum WireErrorCode: SwiftProtobuf.Enum, Swift.CaseIterable {
     case .historyChanged: return 7
     case .internal: return 8
     case .unsupported: return 9
+    case .nameTaken: return 10
     case .UNRECOGNIZED(let i): return i
     }
   }
@@ -117,6 +122,7 @@ public nonisolated enum WireErrorCode: SwiftProtobuf.Enum, Swift.CaseIterable {
     .historyChanged,
     .internal,
     .unsupported,
+    .nameTaken,
   ]
 
 }
@@ -844,7 +850,9 @@ public nonisolated struct WireCreateSession: Sendable {
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// The session's name. Empty lets the daemon choose one.
+  /// The session's name: no other session's, and not only digits, since those are the
+  /// names the daemon gives sessions created without one (their id). Empty lets the
+  /// daemon choose.
   public var name: String = String()
 
   public var pane: WirePaneSpec {
@@ -1448,7 +1456,7 @@ public nonisolated struct WirePaneExited: Sendable {
 fileprivate nonisolated let _protobuf_package = "shoji.v1"
 
 nonisolated extension WireErrorCode: SwiftProtobuf._ProtoNameProviding {
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0ERROR_CODE_UNSPECIFIED\0\u{1}ERROR_CODE_VERSION_MISMATCH\0\u{1}ERROR_CODE_INVALID_REQUEST\0\u{1}ERROR_CODE_SESSION_NOT_FOUND\0\u{1}ERROR_CODE_PANE_NOT_FOUND\0\u{1}ERROR_CODE_PANE_EXITED\0\u{1}ERROR_CODE_SPAWN_FAILED\0\u{1}ERROR_CODE_HISTORY_CHANGED\0\u{1}ERROR_CODE_INTERNAL\0\u{1}ERROR_CODE_UNSUPPORTED\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0ERROR_CODE_UNSPECIFIED\0\u{1}ERROR_CODE_VERSION_MISMATCH\0\u{1}ERROR_CODE_INVALID_REQUEST\0\u{1}ERROR_CODE_SESSION_NOT_FOUND\0\u{1}ERROR_CODE_PANE_NOT_FOUND\0\u{1}ERROR_CODE_PANE_EXITED\0\u{1}ERROR_CODE_SPAWN_FAILED\0\u{1}ERROR_CODE_HISTORY_CHANGED\0\u{1}ERROR_CODE_INTERNAL\0\u{1}ERROR_CODE_UNSUPPORTED\0\u{1}ERROR_CODE_NAME_TAKEN\0")
 }
 
 nonisolated extension WireKeyAction: SwiftProtobuf._ProtoNameProviding {

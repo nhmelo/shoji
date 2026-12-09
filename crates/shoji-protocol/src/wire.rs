@@ -257,7 +257,9 @@ pub struct PaneSpec {
 /// Creates a session with one pane. Answered with the new `Session`.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct CreateSession {
-    /// The session's name. Empty lets the daemon choose one.
+    /// The session's name: no other session's, and not only digits, since those are the
+    /// names the daemon gives sessions created without one (their id). Empty lets the
+    /// daemon choose.
     #[prost(string, tag = "1")]
     pub name: ::prost::alloc::string::String,
     #[prost(message, optional, tag = "2")]
@@ -572,6 +574,8 @@ pub enum ErrorCode {
     /// The daemon doesn't carry out this kind of request, such as one from a later minor
     /// version than the daemon's.
     Unsupported = 9,
+    /// Another session already has this name.
+    NameTaken = 10,
 }
 impl ErrorCode {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -590,6 +594,7 @@ impl ErrorCode {
             Self::HistoryChanged => "ERROR_CODE_HISTORY_CHANGED",
             Self::Internal => "ERROR_CODE_INTERNAL",
             Self::Unsupported => "ERROR_CODE_UNSUPPORTED",
+            Self::NameTaken => "ERROR_CODE_NAME_TAKEN",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -605,6 +610,7 @@ impl ErrorCode {
             "ERROR_CODE_HISTORY_CHANGED" => Some(Self::HistoryChanged),
             "ERROR_CODE_INTERNAL" => Some(Self::Internal),
             "ERROR_CODE_UNSUPPORTED" => Some(Self::Unsupported),
+            "ERROR_CODE_NAME_TAKEN" => Some(Self::NameTaken),
             _ => None,
         }
     }
@@ -2267,6 +2273,7 @@ impl serde::Serialize for ErrorCode {
             Self::HistoryChanged => "ERROR_CODE_HISTORY_CHANGED",
             Self::Internal => "ERROR_CODE_INTERNAL",
             Self::Unsupported => "ERROR_CODE_UNSUPPORTED",
+            Self::NameTaken => "ERROR_CODE_NAME_TAKEN",
         };
         serializer.serialize_str(variant)
     }
@@ -2288,6 +2295,7 @@ impl<'de> serde::Deserialize<'de> for ErrorCode {
             "ERROR_CODE_HISTORY_CHANGED",
             "ERROR_CODE_INTERNAL",
             "ERROR_CODE_UNSUPPORTED",
+            "ERROR_CODE_NAME_TAKEN",
         ];
 
         struct GeneratedVisitor;
@@ -2338,6 +2346,7 @@ impl<'de> serde::Deserialize<'de> for ErrorCode {
                     "ERROR_CODE_HISTORY_CHANGED" => Ok(ErrorCode::HistoryChanged),
                     "ERROR_CODE_INTERNAL" => Ok(ErrorCode::Internal),
                     "ERROR_CODE_UNSUPPORTED" => Ok(ErrorCode::Unsupported),
+                    "ERROR_CODE_NAME_TAKEN" => Ok(ErrorCode::NameTaken),
                     _ => Err(serde::de::Error::unknown_variant(value, FIELDS)),
                 }
             }

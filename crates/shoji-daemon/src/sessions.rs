@@ -4,8 +4,11 @@
 //! are never reused while the daemon runs, so it can tell an id that never existed from
 //! one that ended. A session ends when it's killed or its last pane is; a pane whose
 //! program exited stays, with its last screen, until it's killed.
+//!
+//! No two sessions have the same name at once. A session created without a name is
+//! named by its id, so names of only digits are kept for those.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -65,6 +68,21 @@ pub(crate) enum LookupError {
     PaneKilled(PaneId),
 }
 
+/// Why a session couldn't be created.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub(crate) enum CreateError {
+    /// Another session has this name.
+    #[error("a session named {0:?} already exists")]
+    NameTaken(String),
+    /// The name is only digits, like the names of sessions created without one.
+    #[error("a session name can't be only digits: those name the sessions created without one")]
+    NameIsNumber,
+    /// The pane couldn't be started.
+    #[error(transparent)]
+    Spawn(#[from] SpawnError),
+}
+
 /// Every session and pane in the daemon.
 ///
 /// Methods take `&self`, so clients share one registry. None holds its lock across an
@@ -78,6 +96,8 @@ pub(crate) struct Sessions {
 struct Registry {
     sessions: BTreeMap<SessionId, Session>,
     panes: HashMap<PaneId, (SessionId, Arc<Pane>)>,
+    /// The names of every session, including those still being created.
+    names: HashSet<String>,
     /// The highest ids handed out so far; 0 before the first.
     last_session: u64,
     last_pane: u64,
@@ -111,24 +131,42 @@ impl Sessions {
     ///
     /// # Errors
     ///
-    /// Returns [`SpawnError`] if the pane can't be started. Its ids are used up anyway.
+    /// Returns [`CreateError::NameTaken`] if another session has the name, or
+    /// [`CreateError::NameIsNumber`] if it's only digits. Returns
+    /// [`CreateError::Spawn`] if the pane can't be started; its ids are used up anyway.
     pub(crate) fn create(
         &self,
         name: String,
         spec: &PaneSpec,
         size: GridSize,
-    ) -> Result<SessionInfo, SpawnError> {
-        let (session_id, pane_id) = {
+    ) -> Result<SessionInfo, CreateError> {
+        if !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(CreateError::NameIsNumber);
+        }
+        // The name is taken from here on, so a second session can't claim it while the
+        // pane starts.
+        let (session_id, pane_id, name) = {
             let mut registry = self.registry();
+            if registry.names.contains(&name) {
+                return Err(CreateError::NameTaken(name));
+            }
             registry.last_session += 1;
             registry.last_pane += 1;
-            (SessionId(registry.last_session), PaneId(registry.last_pane))
+            let session_id = SessionId(registry.last_session);
+            let name = if name.is_empty() {
+                session_id.to_string()
+            } else {
+                name
+            };
+            registry.names.insert(name.clone());
+            (session_id, PaneId(registry.last_pane), name)
         };
-        let pane = Pane::spawn(pane_id, spec, size, ScrollbackLimit::lines(SCROLLBACK_ROWS))?;
-        let name = if name.is_empty() {
-            session_id.to_string()
-        } else {
-            name
+        let pane = match Pane::spawn(pane_id, spec, size, ScrollbackLimit::lines(SCROLLBACK_ROWS)) {
+            Ok(pane) => pane,
+            Err(error) => {
+                self.registry().names.remove(&name);
+                return Err(error.into());
+            }
         };
         let info = SessionInfo {
             id: session_id,
@@ -227,6 +265,7 @@ impl Sessions {
             let Some(session) = registry.sessions.remove(&id) else {
                 return Ok(());
             };
+            registry.names.remove(&session.name);
             session
                 .panes
                 .iter()
@@ -256,8 +295,10 @@ impl Sessions {
             };
             if let Some(session) = registry.sessions.get_mut(&session_id) {
                 session.panes.retain(|&pane| pane != id);
-                if session.panes.is_empty() {
-                    registry.sessions.remove(&session_id);
+                if session.panes.is_empty()
+                    && let Some(ended) = registry.sessions.remove(&session_id)
+                {
+                    registry.names.remove(&ended.name);
                     info!(session = %session_id, "session ended with its last pane");
                 }
             }
@@ -273,6 +314,7 @@ impl Sessions {
         let panes = {
             let mut registry = self.registry();
             registry.sessions.clear();
+            registry.names.clear();
             registry
                 .panes
                 .drain()
