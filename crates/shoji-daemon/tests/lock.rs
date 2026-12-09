@@ -8,7 +8,8 @@ use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
-use shoji_daemon::{DaemonLock, DaemonPaths, LockError};
+use shoji_daemon::{DaemonLock, LockError};
+use shoji_protocol::DaemonPaths;
 
 fn paths(root: &Path) -> DaemonPaths {
     DaemonPaths::new(root.join("state"), root.join("logs")).expect("temporary paths are short")

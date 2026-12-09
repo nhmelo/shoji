@@ -1,0 +1,42 @@
+---
+source: crates/shoji-cli/tests/cli.rs
+expression: "home.ok(&[\"--help\"])"
+---
+Drive shoji sessions from the command line.
+
+Every command talks to the shoji daemon, starting it if it isn't running. With --json, a command
+prints its result as JSON (the protocol's JSON form) on standard output, and an error as JSON on
+standard error.
+
+Usage: shoji [OPTIONS] <COMMAND>
+
+Commands:
+  ls            List the sessions and their panes [alias: list-sessions]
+  new-session   Start a session with one pane
+  kill-session  End a session, terminating its panes' programs
+  kill-pane     End a pane, terminating its program
+  resize-pane   Change a pane's size
+  send          Type into a pane, as if at its keyboard
+  capture       Print a pane's text: the screen, and optionally its scrollback
+  help          Print this message or the help of the given subcommand(s)
+
+Options:
+      --json
+          Print the result as JSON
+
+      --channel <CHANNEL>
+          Which installation's daemon to use: dev or release
+          
+          [default: dev]
+
+      --log-level <LEVEL>
+          The least severe diagnostics to print on standard error: off, error, warn, info, debug or
+          trace
+          
+          [default: warn]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+  -V, --version
+          Print version

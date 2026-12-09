@@ -11,11 +11,13 @@
 //!
 //! This crate adds what the schema can't say: which [`PROTOCOL_VERSION`] this build
 //! speaks and who it can talk to, how messages are framed on the socket
-//! ([`write_frame`], [`FrameReader`]), and what kind of access each request needs
-//! ([`Access`]).
+//! ([`write_frame`], [`FrameReader`]), what kind of access each request needs
+//! ([`Access`]), and where a daemon of each [`Channel`] has its socket
+//! ([`DaemonPaths`]).
 
 mod access;
 mod frame;
+mod paths;
 mod version;
 
 #[rustfmt::skip]
@@ -31,5 +33,6 @@ mod wire;
 
 pub use access::Access;
 pub use frame::{FrameError, FrameReader, FrameTooLarge, MAX_FRAME_BYTES, write_frame};
+pub use paths::{Channel, DaemonPaths, PathsError, UnknownChannel};
 pub use version::PROTOCOL_VERSION;
 pub use wire::*;

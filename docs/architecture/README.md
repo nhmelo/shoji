@@ -93,6 +93,8 @@ a stale lock. The socket, `shojid.sock` (`0600`), is in the same directory; the 
 replaces one a previous daemon left behind, and removes it when it stops. Stopping
 (SIGTERM or SIGINT) disconnects every client and ends every session. Logs go to
 `~/Library/Logs/shoji/<channel>/` ([observability](observability.md#5-daemon-logs-are-persistent-and-bounded)).
+Nothing needs installing: a client that finds no daemon on the socket starts one and
+connects to it ([ipc-protocol](ipc-protocol.md#finding-the-daemon)).
 
 ## Where code goes
 

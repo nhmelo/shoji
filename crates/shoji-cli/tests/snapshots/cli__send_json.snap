@@ -1,0 +1,5 @@
+---
+source: crates/shoji-cli/tests/cli.rs
+expression: "home.ok(&[\"--json\", \"send\", \"1\", \"x\"])"
+---
+{}

@@ -141,9 +141,10 @@ half-built one.
 Every build has a **channel** (see the [glossary](../architecture/glossary.md#system)):
 `dev` (the default for `build` and `run`) or `release`. The channel sets the bundle
 identifier (`io.shoji.app.dev` or `io.shoji.app`) and the app name ("shoji Dev" or "shoji").
-The daemon takes the channel too (`shojid --channel dev|release`, `dev` by default), and it
-picks the daemon's state directory (lock and socket) and log directory, so a dev build can
-never attach to or restart the daemon that holds your real shells.
+The daemon and CLI take the channel too (`shojid --channel dev|release` and
+`shoji --channel dev|release`, `dev` by default), and it picks the daemon's state directory
+(lock and socket) and log directory, so a dev build can never attach to or restart the
+daemon that holds your real shells.
 
 ### 6. One build, one identity
 `xtask` stamps a **build id** into the bundle's `Info.plist` (`ShojiBuildID`): the version,
@@ -161,11 +162,13 @@ signing, the hardened runtime and notarization come later and slot into the same
 shoji.app/Contents/
   Info.plist                  identity, version, build id, channel
   MacOS/shoji                  the app (SwiftPM product ShojiApp)
+  Helpers/shojid               the daemon
+  Helpers/shoji                the CLI, which starts the shojid beside it
   Resources/default.metallib  the shaders
 ```
 
-Planned additions, each with the work item that creates it: `Helpers/shojid` and
-`Helpers/shoji` (the daemon and CLI).
+Each helper is signed on its own, with the bundle's identifier plus its name
+(`io.shoji.app.dev.shojid`), before the bundle is.
 
 ## Shaders
 

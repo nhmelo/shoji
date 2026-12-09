@@ -4,7 +4,8 @@
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 
-use shoji_daemon::{DaemonPaths, LogError, init_logging};
+use shoji_daemon::{LogError, init_logging};
+use shoji_protocol::DaemonPaths;
 use tracing::level_filters::LevelFilter;
 
 #[test]

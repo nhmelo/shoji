@@ -1,0 +1,17 @@
+---
+source: crates/shoji-cli/tests/cli.rs
+expression: "home.ok(&[command, \"--help\"])"
+---
+End a session, terminating its panes' programs
+
+Usage: shoji kill-session [OPTIONS] <SESSION>
+
+Arguments:
+  <SESSION>  The session's id, as shoji ls shows it
+
+Options:
+      --json               Print the result as JSON
+      --channel <CHANNEL>  Which installation's daemon to use: dev or release [default: dev]
+      --log-level <LEVEL>  The least severe diagnostics to print on standard error: off, error,
+                           warn, info, debug or trace [default: warn]
+  -h, --help               Print help

@@ -3,7 +3,8 @@
 use std::path::Path;
 use std::process::Command;
 
-use shoji_daemon::{DaemonLock, DaemonPaths};
+use shoji_daemon::DaemonLock;
+use shoji_protocol::DaemonPaths;
 
 fn paths(root: &Path) -> DaemonPaths {
     DaemonPaths::new(root.join("state"), root.join("logs")).expect("temporary paths are short")

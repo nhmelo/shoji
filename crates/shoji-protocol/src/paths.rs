@@ -1,16 +1,20 @@
-//! Where a daemon keeps its lock, socket and logs.
+//! Where a daemon lives: the socket clients connect to, and where it keeps its state
+//! and logs.
+//!
+//! Clients and the daemon must agree on these places, so they're defined here, once,
+//! beside the messages that travel over the socket.
 
 use std::fmt;
-use std::fs::{self, DirBuilder, Permissions};
-use std::io;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 /// The longest socket path macOS can bind or connect to, in bytes: `sockaddr_un`'s
 /// `sun_path` holds 104 bytes, one of which is the terminating NUL.
 const MAX_SOCKET_PATH: usize = 103;
+
+/// The socket's file name, in the state directory.
+const SOCKET_NAME: &str = "shojid.sock";
 
 /// Which installation a daemon belongs to.
 ///
@@ -25,7 +29,8 @@ pub enum Channel {
 }
 
 impl Channel {
-    /// The channel's name, as `shojid --channel` takes it: `dev` or `release`.
+    /// The channel's name, as `shojid --channel` and `shoji --channel` take it: `dev` or
+    /// `release`.
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
@@ -98,7 +103,7 @@ impl DaemonPaths {
     /// Returns [`PathsError::SocketPathTooLong`] if the socket inside `state_dir` would
     /// exceed macOS's limit.
     pub fn new(state_dir: PathBuf, log_dir: PathBuf) -> Result<Self, PathsError> {
-        let socket = state_dir.join("shojid.sock");
+        let socket = state_dir.join(SOCKET_NAME);
         let len = socket.as_os_str().as_bytes().len();
         if len > MAX_SOCKET_PATH {
             return Err(PathsError::SocketPathTooLong {
@@ -132,11 +137,6 @@ impl DaemonPaths {
     pub fn socket(&self) -> &Path {
         &self.socket
     }
-
-    /// The lock file that keeps a second daemon from starting.
-    pub(crate) fn lock_file(&self) -> PathBuf {
-        self.state_dir.join("shojid.lock")
-    }
 }
 
 /// Why a daemon's paths can't be used.
@@ -157,28 +157,6 @@ pub enum PathsError {
         /// The longest a socket path can be.
         max: usize,
     },
-}
-
-/// Creates `dir` and any missing parents, and makes sure `dir` belongs to the current
-/// user and only they can use it (mode `0700`), tightening its mode if it's looser.
-///
-/// # Errors
-///
-/// Fails if the directory can't be created or changed, or if another user owns it, which
-/// would let them read or replace what the daemon puts there.
-pub(crate) fn create_private_dir(dir: &Path) -> io::Result<()> {
-    DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
-    let metadata = fs::metadata(dir)?;
-    if metadata.uid() != rustix::process::geteuid().as_raw() {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "the directory belongs to another user",
-        ));
-    }
-    if metadata.mode() & 0o777 != 0o700 {
-        fs::set_permissions(dir, Permissions::from_mode(0o700))?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -204,39 +182,25 @@ mod tests {
 
     #[test]
     fn socket_path_at_the_limit_is_accepted() {
-        // "/shojid.sock" is 11 bytes.
-        let state_dir = PathBuf::from(format!("/{}", "s".repeat(MAX_SOCKET_PATH - 12)));
+        // The directory's name and its two slashes leave room for the socket's name.
+        let state_dir = PathBuf::from(format!(
+            "/{}",
+            "s".repeat(MAX_SOCKET_PATH - SOCKET_NAME.len() - 2)
+        ));
         let paths = DaemonPaths::new(state_dir, PathBuf::from("/logs")).expect("fits");
         assert_eq!(paths.socket().as_os_str().len(), MAX_SOCKET_PATH);
     }
 
     #[test]
     fn socket_path_over_the_limit_is_refused() {
-        let state_dir = PathBuf::from(format!("/{}", "s".repeat(MAX_SOCKET_PATH - 11)));
+        let state_dir = PathBuf::from(format!(
+            "/{}",
+            "s".repeat(MAX_SOCKET_PATH - SOCKET_NAME.len() - 1)
+        ));
         let error = DaemonPaths::new(state_dir, PathBuf::from("/logs")).expect_err("too long");
         assert!(matches!(
             error,
             PathsError::SocketPathTooLong { len, .. } if len == MAX_SOCKET_PATH + 1
         ));
-    }
-
-    #[test]
-    fn private_dir_is_created_with_mode_0700() {
-        let temp = tempfile::tempdir().expect("a temporary directory");
-        let dir = temp.path().join("a/b");
-        create_private_dir(&dir).expect("creates the directory");
-        let mode = fs::metadata(&dir).expect("it exists").mode() & 0o777;
-        assert_eq!(mode, 0o700);
-    }
-
-    #[test]
-    fn private_dir_with_a_looser_mode_is_tightened() {
-        let temp = tempfile::tempdir().expect("a temporary directory");
-        let dir = temp.path().join("state");
-        fs::create_dir(&dir).expect("creates the directory");
-        fs::set_permissions(&dir, Permissions::from_mode(0o755)).expect("loosens it");
-        create_private_dir(&dir).expect("accepts the directory");
-        let mode = fs::metadata(&dir).expect("it exists").mode() & 0o777;
-        assert_eq!(mode, 0o700);
     }
 }

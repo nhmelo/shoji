@@ -1,0 +1,25 @@
+---
+source: crates/shoji-cli/tests/cli.rs
+expression: "home.ok(&[command, \"--help\"])"
+---
+Type into a pane, as if at its keyboard
+
+Usage: shoji send [OPTIONS] <PANE> [TEXT]
+
+Arguments:
+  <PANE>  The pane's id, as shoji ls shows it
+  [TEXT]  The text to type, exactly as given; follow it with --key Enter to press Return. Without
+          TEXT or --key, the text is read from standard input
+
+Options:
+      --json               Print the result as JSON
+      --paste              Paste the text instead of typing it. A program that asked to know about
+                           pastes (bracketed paste) gets it marked as one, so it doesn't run it line
+                           by line
+      --channel <CHANNEL>  Which installation's daemon to use: dev or release [default: dev]
+      --key <KEY>          Press a key after typing the text: a W3C key code such as Enter, Escape,
+                           ArrowUp, Tab or KeyC, after any of the modifiers shift+, ctrl+, option+
+                           and cmd+. Repeat it for more keys
+      --log-level <LEVEL>  The least severe diagnostics to print on standard error: off, error,
+                           warn, info, debug or trace [default: warn]
+  -h, --help               Print help

@@ -16,6 +16,7 @@ clap = { version = "4.6.10", default-features = false, features = [
     "help",
     "usage",
     "error-context",
+    "wrap_help", # help fits the terminal; divan enables it anyway, so builds would differ
 ] }
 divan = "0.1.21"
 shoji-protocol = { path = "crates/shoji-protocol" }

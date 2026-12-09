@@ -10,12 +10,12 @@ gives it real code, never as an empty placeholder. Product crates live in `crate
 
 | Crate | Status | Kind | Owns | Depends on |
 |---|---|---|---|---|
-| `shoji-protocol` | exists | lib | Wire message types (generated from the protobuf schema), framing, versioning, request access kinds ([ipc-protocol](../architecture/ipc-protocol.md)) | — |
+| `shoji-protocol` | exists | lib | Wire message types (generated from the protobuf schema), framing, versioning, request access kinds, and where each channel's daemon has its socket, state and logs ([ipc-protocol](../architecture/ipc-protocol.md)) | — |
 | `shoji-vt-sys` | exists | lib | Raw libghostty bindings, generated; builds and links libghostty ([build](../workflow/build.md)) | — |
 | `shoji-vt` | exists | lib | Safe terminal-state API over libghostty: feeding output, reading the screen, encoding keys, capturing text | `shoji-vt-sys` |
 | `shoji-template` | later | lib | Template file format → `SessionSpec` | — |
-| `shoji-daemon` | exists | lib + bin (`shojid`) | Sessions and panes (programs on PTYs and their terminal state), serving clients on the socket, and the daemon's lifecycle (state directory, lock, logs) | `shoji-vt`, `shoji-protocol`; later `shoji-template` |
-| `shoji-cli` | planned | bin (`shoji`) | Command-line client | `shoji-protocol`, `shoji-template` |
+| `shoji-daemon` | exists | lib + bin (`shojid`) | Sessions and panes (programs on PTYs and their terminal state), serving clients on the socket, and the daemon's lifecycle (creating its directories, the lock, logs) | `shoji-vt`, `shoji-protocol`; later `shoji-template` |
+| `shoji-cli` | exists | lib + bin (`shoji`) | Command-line client: commands as protocol requests, starting the daemon on demand, output for people and `--json` | `shoji-protocol`; later `shoji-template` |
 | `shoji-fuzz` (in `fuzz/`) | exists | bins | cargo-fuzz targets ([testing](testing.md#fuzzing)); never a dependency | `shoji-vt`, `shoji-protocol` |
 | `xtask` | exists | lib + bin | Build, test and check tasks ([build.md](../workflow/build.md)); never a dependency of product crates | — |
 

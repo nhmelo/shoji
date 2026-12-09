@@ -1,0 +1,21 @@
+---
+source: crates/shoji-cli/tests/cli.rs
+expression: "home.ok(&[\"--json\", \"ls\"])"
+---
+{
+  "sessions": [
+    {
+      "id": "1",
+      "name": "work",
+      "panes": [
+        {
+          "id": "1",
+          "size": {
+            "rows": 24,
+            "columns": 80
+          }
+        }
+      ]
+    }
+  ]
+}

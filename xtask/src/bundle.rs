@@ -6,10 +6,10 @@
 //! shoji.app/Contents/
 //!   Info.plist                  identity, version and build id
 //!   MacOS/shoji                  the app
+//!   Helpers/shojid               the daemon, which the app and CLI start on demand
+//!   Helpers/shoji                the CLI, which finds the daemon beside it
 //!   Resources/default.metallib  the app's shaders, compiled ahead of time
 //! ```
-//!
-//! The daemon and CLI join it under `Helpers/` in the work items that create them.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -29,6 +29,11 @@ const MINIMUM_MACOS: &str = env!("MACOSX_DEPLOYMENT_TARGET");
 /// The name of the app's executable inside `Contents/MacOS`.
 const EXECUTABLE: &str = "shoji";
 
+/// The names of the daemon's and the CLI's executables inside `Contents/Helpers`. The
+/// CLI looks for the daemon by this name, beside itself.
+const DAEMON_EXECUTABLE: &str = "shojid";
+const CLI_EXECUTABLE: &str = "shoji";
+
 /// Everything that goes into one bundle.
 pub(crate) struct BundleSpec {
     /// The installation the bundle belongs to.
@@ -37,6 +42,10 @@ pub(crate) struct BundleSpec {
     pub(crate) build_id: BuildId,
     /// The app executable produced by SwiftPM.
     pub(crate) app_executable: PathBuf,
+    /// The daemon executable produced by Cargo.
+    pub(crate) daemon_executable: PathBuf,
+    /// The CLI executable produced by Cargo.
+    pub(crate) cli_executable: PathBuf,
     /// The compiled shader library.
     pub(crate) shader_library: PathBuf,
 }
@@ -134,6 +143,21 @@ pub(crate) fn assemble(spec: &BundleSpec, out_dir: &Path) -> Result<PathBuf, Err
     create_dir_all(&macos_dir)?;
 
     copy(&spec.app_executable, &macos_dir.join(EXECUTABLE))?;
+    let helpers_dir = staged.join("Contents/Helpers");
+    create_dir_all(&helpers_dir)?;
+    // Nested code is signed before the bundle that seals it.
+    for (executable, name) in [
+        (&spec.daemon_executable, DAEMON_EXECUTABLE),
+        (&spec.cli_executable, CLI_EXECUTABLE),
+    ] {
+        let helper = helpers_dir.join(name);
+        copy(executable, &helper)?;
+        Invocation::new("codesign")
+            .args(["--force", "--sign", "-", "--timestamp=none", "--identifier"])
+            .arg(format!("{}.{name}", spec.identifier()))
+            .arg(&helper)
+            .run()?;
+    }
     let resources_dir = staged.join("Contents/Resources");
     create_dir_all(&resources_dir)?;
     copy(&spec.shader_library, &resources_dir.join(LIBRARY_NAME))?;
@@ -201,6 +225,8 @@ mod tests {
             channel,
             build_id: sample_build_id(),
             app_executable: PathBuf::from("ShojiApp"),
+            daemon_executable: PathBuf::from("shojid"),
+            cli_executable: PathBuf::from("shoji"),
             shader_library: PathBuf::from("default.metallib"),
         }
     }
@@ -232,7 +258,7 @@ mod tests {
     }
 
     #[test]
-    fn assembled_bundle_carries_the_shader_library_and_is_signed() {
+    fn assembled_bundle_carries_its_helpers_and_shaders_and_is_signed() {
         let dir = std::env::temp_dir().join(format!("xtask-bundle-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
@@ -240,17 +266,22 @@ mod tests {
         fs::write(&shader_library, b"shaders").unwrap();
         let spec = BundleSpec {
             shader_library,
-            // Any executable will do; codesign re-signs the copy.
+            // Any executables will do; codesign re-signs the copies.
             app_executable: PathBuf::from("/usr/bin/true"),
+            daemon_executable: PathBuf::from("/usr/bin/true"),
+            cli_executable: PathBuf::from("/usr/bin/false"),
             ..spec(Channel::Dev)
         };
 
         let outcome = assemble(&spec, &dir);
-        let resource = fs::read(dir.join("shoji.app/Contents/Resources/default.metallib"));
+        let contents = dir.join("shoji.app/Contents");
+        let resource = fs::read(contents.join("Resources/default.metallib"));
+        let helpers = ["Helpers/shojid", "Helpers/shoji"].map(|path| contents.join(path).is_file());
 
         fs::remove_dir_all(&dir).unwrap();
         outcome.unwrap();
         assert_eq!(resource.unwrap(), b"shaders");
+        assert_eq!(helpers, [true, true]);
     }
 
     #[test]

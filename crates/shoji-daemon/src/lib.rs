@@ -7,9 +7,8 @@
 //! A [`Daemon`] serves clients on the daemon's socket: it keeps the sessions and their
 //! panes, and speaks the protocol in `shoji-protocol` with each client.
 //!
-//! The rest is the daemon's lifecycle. [`DaemonPaths`] says where a daemon of a given
-//! [`Channel`] keeps its state and logs; [`DaemonLock`] makes sure only one daemon runs
-//! per user and channel; [`init_logging`] sends logs to a size-rotated file;
+//! The rest is the daemon's lifecycle, in the places `shoji_protocol::DaemonPaths` names:
+//! [`DaemonLock`] makes sure only one daemon runs per user and channel; [`init_logging`] sends logs to a size-rotated file;
 //! [`mark_inherited_fds_cloexec`] keeps descriptors the daemon inherited out of its
 //! panes; and [`verify_peer`] checks that a client on the socket is the same user.
 
@@ -19,7 +18,7 @@ mod daemon;
 mod lock;
 mod log;
 mod pane;
-mod paths;
+mod private_dir;
 mod pty;
 mod sessions;
 mod socket;
@@ -32,6 +31,5 @@ pub use pane::{
     Pane, PaneError, PaneId, PaneSpec, PaneStatus, PaneSummary, ScreenUpdate, ScreenVersion,
     SpawnError,
 };
-pub use paths::{Channel, DaemonPaths, PathsError, UnknownChannel};
 pub use pty::{ExitStatus, mark_inherited_fds_cloexec};
 pub use socket::{PeerError, verify_peer};

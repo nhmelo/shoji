@@ -5,7 +5,9 @@ use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 
-use crate::paths::{DaemonPaths, create_private_dir};
+use shoji_protocol::DaemonPaths;
+
+use crate::private_dir::create_private_dir;
 
 /// Proof that this process is the only daemon for its user and channel.
 ///
@@ -34,7 +36,7 @@ impl DaemonLock {
             path: paths.state_dir().to_owned(),
             source,
         })?;
-        let path = paths.lock_file();
+        let path = paths.state_dir().join("shojid.lock");
         let lock_error = |source| LockError::LockFile {
             path: path.clone(),
             source,

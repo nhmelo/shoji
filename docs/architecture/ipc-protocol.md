@@ -31,6 +31,23 @@ Treat every change to it as an API change.
   `FetchRows` with an old one fails with `ERROR_CODE_HISTORY_CHANGED` rather than
   returning the wrong rows.
 
+### Finding the daemon
+
+- **The socket.** Each [channel](glossary.md#system) has one daemon per user, listening
+  on `shojid.sock` in its state directory, `~/Library/Application Support/shoji/<channel>/`.
+  `DaemonPaths` in `shoji-protocol` is the one definition of these places for Rust; the
+  Swift client must name the same ones.
+- **Started on demand.** A client that gets no answer (no socket, or one a stopped daemon
+  left behind) starts `shojid --channel <channel>` and retries the socket for up to five
+  seconds. The CLI starts the `shojid` beside its own executable, following symlinks: in
+  the bundle, both are in `Contents/Helpers/`. The daemon goes in a process group of its
+  own with no terminal descriptors, so it outlives the terminal, and Ctrl-C there never
+  reaches it.
+- **Races.** Clients starting daemons at once all end up on one: the daemons settle it
+  with their lock, the losers exit, and every client connects to the winner. A started
+  daemon that exits without anyone answering failed; the client reports what it wrote to
+  standard error and where its logs are.
+
 ### How the daemon serves a connection
 
 - **Handshake first.** The first message must be a `ClientHello`, within 10 seconds. A

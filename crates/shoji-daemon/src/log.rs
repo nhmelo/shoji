@@ -21,7 +21,9 @@ use std::thread::{self, JoinHandle};
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::fmt::MakeWriter;
 
-use crate::paths::{DaemonPaths, create_private_dir};
+use shoji_protocol::DaemonPaths;
+
+use crate::private_dir::create_private_dir;
 
 /// The size past which the log is rotated.
 const MAX_LOG_BYTES: u64 = 10 * 1024 * 1024;

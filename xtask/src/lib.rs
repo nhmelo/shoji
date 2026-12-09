@@ -272,11 +272,14 @@ impl Workspace {
         output::step(&format!("Building shoji {build_id} ({options})"));
 
         let app_executable = self.build_swift_app(toolchain, options.profile)?;
+        let (daemon_executable, cli_executable) = self.build_rust_helpers(options.profile)?;
         let shader_library = shaders::compile(toolchain, &self.root)?;
         let spec = BundleSpec {
             channel: options.channel,
             build_id,
             app_executable,
+            daemon_executable,
+            cli_executable,
             shader_library,
         };
         let bundle = bundle::assemble(&spec, &self.bundle_dir(options))?;
@@ -337,6 +340,25 @@ impl Workspace {
             .args(swift_package_args(&self.root, profile))
             .read()?;
         Ok(PathBuf::from(bin_dir).join(PRODUCT))
+    }
+
+    /// Builds the daemon and CLI executables and returns their paths, in that order.
+    fn build_rust_helpers(&self, profile: Profile) -> Result<(PathBuf, PathBuf), Error> {
+        let mut cargo = self.cargo().args([
+            "build",
+            "--locked",
+            "--package",
+            "shoji-daemon",
+            "--package",
+            "shoji-cli",
+            "--bins",
+        ]);
+        if profile == Profile::Release {
+            cargo = cargo.arg("--release");
+        }
+        cargo.run()?;
+        let bin_dir = self.root.join("target").join(profile.to_string());
+        Ok((bin_dir.join("shojid"), bin_dir.join("shoji")))
     }
 
     /// The Swift files and folders that formatting covers.

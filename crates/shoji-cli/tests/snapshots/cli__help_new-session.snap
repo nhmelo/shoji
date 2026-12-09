@@ -1,0 +1,44 @@
+---
+source: crates/shoji-cli/tests/cli.rs
+expression: "home.ok(&[command, \"--help\"])"
+---
+Start a session with one pane
+
+Usage: shoji new-session [OPTIONS] [-- <COMMAND>...]
+
+Arguments:
+  [COMMAND]...
+          The program to run and its arguments, after --. The default is your login shell
+
+Options:
+      --json
+          Print the result as JSON
+
+  -n, --name <NAME>
+          The session's name. Without one, the daemon picks one
+
+  -c, --cwd <DIR>
+          The directory to start in. The default is the current directory
+
+      --channel <CHANNEL>
+          Which installation's daemon to use: dev or release
+          
+          [default: dev]
+
+      --log-level <LEVEL>
+          The least severe diagnostics to print on standard error: off, error, warn, info, debug or
+          trace
+          
+          [default: warn]
+
+      --size <COLUMNSxROWS>
+          The pane's size, as COLUMNSxROWS. The default is 80x24
+
+  -e, --env <NAME=VALUE>
+          Set an environment variable for the program. Repeat it for more.
+          
+          The program starts with a clean environment: your account's basics (HOME, USER, SHELL),
+          PATH and locale variables from here, and the variables given with -e.
+
+  -h, --help
+          Print help (see a summary with '-h')

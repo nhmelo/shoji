@@ -1,0 +1,36 @@
+---
+source: crates/shoji-cli/tests/cli.rs
+expression: "home.ok(&[command, \"--help\"])"
+---
+Print a pane's text: the screen, and optionally its scrollback.
+
+Lines come out as a user copying them would get them: wrapped lines joined, trailing spaces removed.
+
+Usage: shoji capture [OPTIONS] <PANE>
+
+Arguments:
+  <PANE>
+          The pane's id, as shoji ls shows it
+
+Options:
+      --json
+          Print the result as JSON
+
+      --scrollback <LINES>
+          How many lines of scrollback above the screen to include, or "all"
+          
+          [default: 0]
+
+      --channel <CHANNEL>
+          Which installation's daemon to use: dev or release
+          
+          [default: dev]
+
+      --log-level <LEVEL>
+          The least severe diagnostics to print on standard error: off, error, warn, info, debug or
+          trace
+          
+          [default: warn]
+
+  -h, --help
+          Print help (see a summary with '-h')

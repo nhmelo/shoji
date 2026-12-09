@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use shoji_protocol::DaemonPaths;
 use tokio::net::UnixListener;
 use tokio::task::JoinSet;
 use tracing::{Instrument, error, info, info_span, warn};
@@ -16,7 +17,7 @@ use tracing::{Instrument, error, info, info_span, warn};
 use crate::account::Account;
 use crate::client::{self, ConnectionError, Shared};
 use crate::sessions::Sessions;
-use crate::{DaemonPaths, verify_peer};
+use crate::verify_peer;
 
 /// How long to pause accepting after a failure, such as running out of descriptors, so
 /// the failure doesn't spin.

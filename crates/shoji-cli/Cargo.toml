@@ -1,0 +1,28 @@
+[package]
+name = "shoji-cli"
+description = "The shoji command-line client, shoji: people, scripts and agents drive the daemon with it."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "shoji"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+shoji-protocol.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+insta.workspace = true
+rustix = { workspace = true, features = ["process"] }
+serde_json.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

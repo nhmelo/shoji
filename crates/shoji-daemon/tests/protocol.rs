@@ -9,7 +9,8 @@ use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use shoji_daemon::{Daemon, DaemonLock, DaemonPaths};
+use shoji_daemon::{Daemon, DaemonLock};
+use shoji_protocol::DaemonPaths;
 use shoji_protocol::{
     self as wire, ClientMessage, DaemonMessage, ErrorCode, FrameReader, PROTOCOL_VERSION,
     ProtocolVersion, client_message, daemon_message, event, reply, request, send_input,

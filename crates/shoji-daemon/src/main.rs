@@ -4,9 +4,8 @@ use std::path::PathBuf;
 
 use anyhow::Context;
 use clap::Parser;
-use shoji_daemon::{
-    Channel, Daemon, DaemonLock, DaemonPaths, init_logging, mark_inherited_fds_cloexec,
-};
+use shoji_daemon::{Daemon, DaemonLock, init_logging, mark_inherited_fds_cloexec};
+use shoji_protocol::{Channel, DaemonPaths};
 use tokio::signal::unix::{SignalKind, signal};
 use tracing::info;
 use tracing::level_filters::LevelFilter;
