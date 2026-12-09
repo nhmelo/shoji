@@ -15,9 +15,12 @@
 
 use std::ffi::OsString;
 use std::io;
+use std::ops::Range;
 use std::path::PathBuf;
 
-use shoji_vt::{Cursor, GridSize, KeyEvent, Row, ScrollbackLimit, Terminal, VtError};
+use shoji_vt::{
+    Cursor, GridSize, History, KeyEvent, Row, Rows, ScrollbackLimit, Terminal, VtError,
+};
 use tokio::process::Command;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -100,6 +103,8 @@ pub struct ScreenUpdate {
     pub size: GridSize,
     /// The cursor now.
     pub cursor: Cursor,
+    /// Where the screen sits in the pane's history now.
+    pub history: History,
     /// Each row that changed since the client's version, with its index and current
     /// contents, top to bottom. After the size changes, every row is listed.
     pub rows: Vec<(u16, Row)>,
@@ -154,6 +159,13 @@ pub enum PaneError {
     /// The PTY refused the new size.
     #[error("can't resize the pane's PTY")]
     Resize(#[source] io::Error),
+
+    /// The rows asked for are numbered in a history generation the pane has left.
+    #[error("the pane's rows were renumbered (history generation {now})")]
+    HistoryChanged {
+        /// The pane's generation now.
+        now: u64,
+    },
 }
 
 /// A running pane: the handle to its task.
@@ -313,6 +325,23 @@ impl Pane {
             .map_err(PaneError::from)
     }
 
+    /// The rows numbered `rows` in history generation `generation`, leaving out those
+    /// the pane doesn't keep (see [`Terminal::read_rows`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PaneError::HistoryChanged`] if the pane is in another generation now,
+    /// [`PaneError::Failed`] if it has failed, or [`PaneError::Terminal`] if the rows
+    /// can't be read.
+    pub async fn read_rows(&self, generation: u64, rows: Range<u64>) -> Result<Rows, PaneError> {
+        self.request(|reply| Request::ReadRows {
+            generation,
+            rows,
+            reply,
+        })
+        .await?
+    }
+
     /// The pane's text as a user copying it would get it: up to `scrollback_rows` rows of
     /// scrollback, then the screen (see [`Terminal::capture_text`]).
     ///
@@ -393,6 +422,11 @@ enum Request {
     ScreenUpdate {
         since: ScreenVersion,
         reply: oneshot::Sender<Result<ScreenUpdate, VtError>>,
+    },
+    ReadRows {
+        generation: u64,
+        rows: Range<u64>,
+        reply: oneshot::Sender<Result<Rows, PaneError>>,
     },
     Capture {
         scrollback_rows: usize,
@@ -508,6 +542,13 @@ impl PaneTask {
             Request::ScreenUpdate { since, reply } => {
                 let _ = reply.send(self.screen.update(&mut self.terminal, since));
             }
+            Request::ReadRows {
+                generation,
+                rows,
+                reply,
+            } => {
+                let _ = reply.send(self.read_rows(generation, rows));
+            }
             Request::Capture {
                 scrollback_rows,
                 reply,
@@ -531,6 +572,14 @@ impl PaneTask {
         self.pty.resize(size).map_err(PaneError::Resize)?;
         debug!(%size, "resized");
         Ok(())
+    }
+
+    fn read_rows(&mut self, generation: u64, rows: Range<u64>) -> Result<Rows, PaneError> {
+        let now = self.terminal.history().generation;
+        if generation != now {
+            return Err(PaneError::HistoryChanged { now });
+        }
+        Ok(self.terminal.read_rows(rows)?)
     }
 
     fn queue(&mut self, input: Input) {
@@ -587,6 +636,7 @@ impl ScreenVersions {
         since: ScreenVersion,
     ) -> Result<ScreenUpdate, VtError> {
         let size = terminal.size();
+        let history = terminal.history();
         let screen = terminal.update_screen()?;
         let resized = screen.rows().len() != self.rows.len();
         if resized || self.title_changed || !screen.changed_rows().is_empty() {
@@ -615,6 +665,7 @@ impl ScreenVersions {
             version: ScreenVersion(self.current),
             size,
             cursor: screen.cursor(),
+            history,
             rows,
             title: (self.title_version > since.0).then(|| self.title.clone()),
         })

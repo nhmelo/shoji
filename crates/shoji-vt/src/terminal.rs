@@ -8,6 +8,7 @@
 use std::any::Any;
 use std::ffi::c_void;
 use std::fmt;
+use std::ops::Range;
 use std::panic::{self, AssertUnwindSafe};
 use std::ptr::{self, NonNull};
 use std::slice;
@@ -15,18 +16,20 @@ use std::slice;
 use shoji_vt_sys as sys;
 
 use crate::ffi::{Owned, check};
+use crate::history::{HistoryReader, RowNumbers};
 use crate::key::KeyEncoder;
 use crate::render::ScreenReader;
-use crate::{GridSize, KeyEvent, Screen, ScrollbackLimit, VtError};
+use crate::{GridSize, History, KeyEvent, Rows, Screen, ScrollbackLimit, VtError};
 
 /// The state of one pane's terminal: its screen, scrollback, modes and title.
 ///
 /// Bytes a pane's program writes go in through [`Terminal::feed`]. Some of them ask the
 /// terminal to answer, such as a device-attributes query; collect those answers with
 /// [`Terminal::take_replies`] and write them back to the program. Read what's on the
-/// screen, and which rows changed, with [`Terminal::update_screen`], or copy out the
-/// pane's text with [`Terminal::capture_text`]. Turn the user's keystrokes into the
-/// bytes the program expects with [`Terminal::encode_key`].
+/// screen, and which rows changed, with [`Terminal::update_screen`]; read any row it keeps,
+/// by its row number, with [`Terminal::read_rows`]; or copy out the pane's text with
+/// [`Terminal::capture_text`]. Turn the user's keystrokes into the bytes the program
+/// expects with [`Terminal::encode_key`].
 ///
 /// A terminal can move between threads but never be shared by two: it is `Send` and not
 /// `Sync`. Freeing it frees everything it holds.
@@ -39,6 +42,8 @@ pub struct Terminal {
     size: GridSize,
     reader: ScreenReader,
     screen: Screen,
+    row_numbers: RowNumbers,
+    history_reader: HistoryReader,
     keys: KeyEncoder,
 }
 
@@ -80,9 +85,12 @@ impl Terminal {
             size,
             reader: ScreenReader::new()?,
             screen: Screen::default(),
+            row_numbers: RowNumbers::new(),
+            history_reader: HistoryReader::new()?,
             keys: KeyEncoder::new()?,
         };
         terminal.configure(scrollback)?;
+        terminal.measure_rows();
         Ok(terminal)
     }
 
@@ -110,6 +118,14 @@ impl Terminal {
         if clustering_may_be_off {
             self.reader.read_every_row_next_update();
         }
+        self.measure_rows();
+    }
+
+    /// Brings the row numbers up to date after a change that keeps rows whole.
+    fn measure_rows(&mut self) {
+        // SAFETY: `raw` is a live handle, `&mut self` means nothing else uses it, and the
+        // row numbers belong to this terminal alone.
+        unsafe { self.row_numbers.measure(self.raw.as_ptr()) };
     }
 
     /// Whether grapheme clustering (mode 2027) is on.
@@ -148,6 +164,12 @@ impl Terminal {
         };
         self.effects_mut().resume_panic();
         check(result, "resizing a terminal")?;
+        if size.cols() == self.size.cols() {
+            self.measure_rows();
+        } else {
+            // SAFETY: as in `measure_rows`.
+            unsafe { self.row_numbers.rewrapped(self.raw.as_ptr()) };
+        }
         self.size = size;
         Ok(())
     }
@@ -178,6 +200,33 @@ impl Terminal {
     #[must_use]
     pub fn screen(&self) -> &Screen {
         &self.screen
+    }
+
+    /// Where the screen sits in the terminal's history, in row numbers.
+    #[must_use]
+    pub fn history(&self) -> History {
+        self.row_numbers.history()
+    }
+
+    /// Copies the rows numbered `rows` in the current [`History::generation`], leaving out
+    /// those the terminal doesn't have: before [`History::oldest_row`], or below the
+    /// screen.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VtError::OutOfMemory`] if libghostty can't allocate while reading.
+    pub fn read_rows(&mut self, rows: Range<u64>) -> Result<Rows, VtError> {
+        let history = self.history();
+        // SAFETY: `raw` is a live handle, `&mut self` means nothing else uses it, the
+        // daemon never scrolls its viewport, and `history` is its history.
+        let read = unsafe {
+            self.history_reader
+                .read(self.raw.as_ptr(), history, self.size.rows(), rows)
+        };
+        // Reading clears the marks libghostty keeps on rows that changed, which the
+        // screen's reader relies on.
+        self.reader.read_every_row_next_update();
+        read
     }
 
     /// Appends to `out` the bytes that `event` sends to the pane's program.

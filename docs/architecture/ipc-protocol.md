@@ -26,10 +26,16 @@ Treat every change to it as an API change.
 - **Screen rows** are sent compactly: a row's text, each cell's byte length in it, the
   wide cells, and runs of cells sharing a style. Never one message per cell.
 - **Row numbers:** rows are numbered from the first row the pane ever had, so a row keeps
-  its number as output scrolls it into the scrollback. A renumbering (a resize that
-  rewraps lines, clearing the scrollback) starts a new *history generation*;
-  `FetchRows` with an old one fails with `ERROR_CODE_HISTORY_CHANGED` rather than
-  returning the wrong rows.
+  its number as output scrolls it into the scrollback. `ScreenUpdate` says which numbers
+  the screen's top row and the oldest kept row have. A renumbering (a resize that
+  rewraps lines, clearing the scrollback, a reset, or more output at once than the
+  scrollback holds) starts a new *history generation*; `FetchRows` with an old one fails
+  with `ERROR_CODE_HISTORY_CHANGED` rather than returning the wrong rows. On the
+  alternate screen, which has no scrollback, the oldest row is the top row.
+- **How numbers are kept:** libghostty drops scrollback a page at a time without
+  counting, so `shoji-vt` has it track the newest scrollback row and measures how far it
+  moved up. When it can't measure (that row was dropped too), it starts a new
+  generation: the client refetches, which is never wrong.
 
 ### Finding the daemon
 
@@ -59,9 +65,8 @@ Treat every change to it as an API change.
   was sent. Replies come in request order.
 - **Bad input.** A field out of range is an `ERROR_CODE_INVALID_REQUEST` reply. A request
   of a kind the daemon doesn't know, such as one from a later minor version, is
-  `ERROR_CODE_UNSUPPORTED`; so is `FetchRows`, which the daemon doesn't serve yet (and
-  `ScreenUpdate`'s row numbers are 0 until it does). A frame that doesn't decode, or a
-  second hello, closes the connection: without a request id there's no reply to send.
+  `ERROR_CODE_UNSUPPORTED`. A frame that doesn't decode, or a second hello, closes the
+  connection: without a request id there's no reply to send.
 - **Ids.** Session and pane ids are never reused while the daemon runs. A killed pane is
   `ERROR_CODE_PANE_EXITED`; `ERROR_CODE_PANE_NOT_FOUND` means no pane ever had the id.
 - **Names.** No two sessions share a name; creating one with a name in use is

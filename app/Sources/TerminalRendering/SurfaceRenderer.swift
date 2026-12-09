@@ -91,6 +91,11 @@ public final class SurfaceRenderer {
             columns: max(1, Int(size.width * scale) / font.cellWidth))
     }
 
+    /// The height of a row of cells, in points.
+    public var rowHeight: Double {
+        Double(frameRenderer.font.cellHeight) / frameRenderer.scale
+    }
+
     /// Where the cell at `row` and `column` is drawn, in points from the top left of the
     /// layer when the content isn't scrolled.
     public func frame(ofRow row: Int, column: Int) -> CGRect {

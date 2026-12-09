@@ -75,14 +75,14 @@ final class TerminalView: NSView {
         }
         if wasComposing {
             // The key ended a composition: what it committed is the input, not the key.
-            if !text.isEmpty { store.send(.text(text)) }
+            if !text.isEmpty { send(.text(text)) }
             return
         }
         let action: KeyAction = event.isARepeat ? .repeat : .press
         if let key = KeyEvent(event, action: action, text: text) {
-            store.send(.key(key))
+            send(.key(key))
         } else if !text.isEmpty {
-            store.send(.text(text))
+            send(.text(text))
         }
     }
 
@@ -90,7 +90,7 @@ final class TerminalView: NSView {
         guard markedText == nil, let key = KeyEvent(event, action: .release, text: "") else {
             return
         }
-        store.send(.key(key))
+        send(.key(key))
     }
 
     /// Swallows the commands the input method maps keys to (`insertNewline:`,
@@ -98,18 +98,43 @@ final class TerminalView: NSView {
     /// what the program gets.
     override func doCommand(by selector: Selector) {}
 
+    // MARK: - Scrolling
+
+    /// Whether the rest of a flick's momentum is ignored, because input brought the view
+    /// back to the bottom while it was still coming.
+    private var ignoresMomentum = false
+
+    override func scrollWheel(with event: NSEvent) {
+        if event.phase == .began || event.phase == .mayBegin {
+            ignoresMomentum = false
+        }
+        if ignoresMomentum, !event.momentumPhase.isEmpty { return }
+        // Trackpads and Magic Mice report points, and their momentum continues the
+        // gesture; wheels report lines.
+        let rows =
+            event.hasPreciseScrollingDeltas
+            ? event.scrollingDeltaY / renderer.rowHeight : event.scrollingDeltaY
+        store.scroll(by: rows)
+    }
+
+    /// Sends `input` to the pane on show, which brings the view back to the bottom.
+    private func send(_ input: PaneInput) {
+        ignoresMomentum = true
+        store.send(input)
+    }
+
     // MARK: - Paste
 
     @objc func paste(_ sender: Any?) {
         guard let text = NSPasteboard.general.string(forType: .string) else { return }
-        store.send(.paste(text))
+        send(.paste(text))
     }
 
     // MARK: - Composition
 
     /// Shows ``markedText`` over the cursor's cell, or hides it.
     private func showMarkedText() {
-        guard let markedText, !markedText.isEmpty, let cursor = store.screen?.cursor else {
+        guard let markedText, !markedText.isEmpty, let cursor = cursorFrame else {
             markedTextLabel.isHidden = true
             return
         }
@@ -120,15 +145,20 @@ final class TerminalView: NSView {
                 .font: NSFont.monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular),
             ])
         markedTextLabel.sizeToFit()
-        markedTextLabel.frame.origin =
-            renderer.frame(ofRow: cursor.row, column: cursor.column).origin
+        markedTextLabel.frame.origin = cursor.origin
         markedTextLabel.isHidden = false
+    }
+
+    /// Where the cursor's cell is drawn in the view, or `nil` when there's no cursor.
+    private var cursorFrame: CGRect? {
+        guard let screen = store.screen, let cursor = screen.snapshot.cursor else { return nil }
+        return renderer.frame(ofRow: cursor.row, column: cursor.column)
+            .offsetBy(dx: 0, dy: -screen.offset * renderer.rowHeight)
     }
 
     /// The cursor's cell in screen coordinates, where input method windows go.
     private func cursorRectOnScreen() -> NSRect {
-        let cursor = store.screen?.cursor
-        let cell = renderer.frame(ofRow: cursor?.row ?? 0, column: cursor?.column ?? 0)
+        let cell = cursorFrame ?? renderer.frame(ofRow: 0, column: 0)
         let inWindow = convert(cell, to: nil)
         return window?.convertToScreen(inWindow) ?? inWindow
     }
@@ -143,7 +173,7 @@ extension TerminalView: NSTextInputClient {
             committedText? += text
         } else {
             // Not from a key: the emoji picker, dictation.
-            store.send(.text(text))
+            send(.text(text))
         }
     }
 

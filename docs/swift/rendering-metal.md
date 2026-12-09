@@ -55,6 +55,7 @@ quads**, one draw call per layer, not per cell or per line.
 - Scroll offsets are in **pixels**, not lines. The shader applies a sub-line offset, so motion is continuous.
 - Use `NSEvent.scrollingDeltaY` with `hasPreciseScrollingDeltas`, and honor the **momentum phase** so trackpad inertia feels like the rest of macOS. Never round to whole lines during a gesture.
 - The app keeps enough scrollback **locally** to scroll without waiting on the daemon, and prefetches more ahead of the viewport. Scrolling never blocks on a round trip.
+- How it's done: `WorkspaceStore.screen` is a snapshot of the rows on view plus a screen above and below, and an offset in rows into it. Within the snapshot, a scroll only moves the offset, and the window controller sets `scrollOffset` without a new `show(_:)`. Rows not fetched yet are blank until they arrive. The store fetches three screens of rows each way (`FetchRows`, by row number) and forgets rows far from the view. Input sends the view back to the bottom, and the rest of that flick's momentum is ignored.
 
 ### 6. Keep the frame on time
 - CPU work for a frame (building instance data from a snapshot) must fit well inside the frame budget. Build incrementally from **dirty rows**, not the whole grid, whenever possible.

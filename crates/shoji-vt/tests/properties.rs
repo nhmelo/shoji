@@ -1,5 +1,7 @@
 //! Properties that hold for any input a pane's program could write.
 
+use std::collections::HashMap;
+
 use proptest::prelude::*;
 use shoji_vt::{GridSize, Screen, ScrollbackLimit, Terminal};
 
@@ -10,6 +12,8 @@ enum Step {
     Resize(GridSize),
     /// Read the screen, as the daemon does before sending a frame.
     Update,
+    /// Read every row the terminal keeps, as a client scrolling back does.
+    ReadRows,
 }
 
 /// Escape sequences and text that move the cursor, scroll, erase, switch screens and
@@ -86,6 +90,7 @@ fn step() -> impl Strategy<Value = Step> {
         6 => bytes().prop_map(Step::Feed),
         1 => size().prop_map(Step::Resize),
         3 => Just(Step::Update),
+        1 => Just(Step::ReadRows),
     ]
 }
 
@@ -141,6 +146,9 @@ proptest! {
                     let size = incremental.size();
                     assert_fits(incremental.update_screen().expect("fits in memory"), size);
                 }
+                Step::ReadRows => {
+                    incremental.read_rows(0..u64::MAX).expect("fits in memory");
+                }
             }
             replies.extend(incremental.take_replies());
         }
@@ -151,5 +159,49 @@ proptest! {
         prop_assert_eq!(replies, once.take_replies());
         prop_assert_eq!(incremental.title(), once.title());
         incremental.capture_text(usize::MAX).expect("fits in memory");
+    }
+
+    /// Within a generation, a row keeps its number: the top row's number never goes back,
+    /// and a row of the scrollback reads the same every time it's read, until a resize,
+    /// which can bring rows back onto the screen.
+    #[test]
+    fn rows_keep_their_numbers_within_a_generation(
+        initial in size(),
+        steps in prop::collection::vec(step(), 0..40),
+    ) {
+        let mut terminal = new_terminal(initial);
+        let mut history = terminal.history();
+        // The text of scrollback rows read so far in this generation, by number.
+        let mut seen: HashMap<u64, String> = HashMap::new();
+        for step in &steps {
+            match step {
+                Step::Feed(bytes) => terminal.feed(bytes),
+                Step::Resize(size) => {
+                    terminal.resize(*size).expect("a small terminal fits in memory");
+                    seen.clear();
+                    history = terminal.history();
+                }
+                Step::Update => {}
+                Step::ReadRows => {
+                    let rows = terminal.read_rows(0..u64::MAX).expect("fits in memory");
+                    let now = terminal.history();
+                    prop_assert_eq!(rows.first_row, now.oldest_row);
+                    let kept = now.top_row - now.oldest_row + u64::from(terminal.size().rows());
+                    prop_assert_eq!(rows.rows.len() as u64, kept);
+                    for (number, row) in (rows.first_row..now.top_row).zip(&rows.rows) {
+                        let text = seen.entry(number).or_insert_with(|| row.text().to_owned());
+                        prop_assert_eq!(&*text, row.text(), "row {} changed", number);
+                    }
+                }
+            }
+            let now = terminal.history();
+            prop_assert!(now.oldest_row <= now.top_row, "{:?}", now);
+            if now.generation == history.generation {
+                prop_assert!(now.top_row >= history.top_row, "{:?} after {:?}", now, history);
+            } else {
+                seen.clear();
+            }
+            history = now;
+        }
     }
 }

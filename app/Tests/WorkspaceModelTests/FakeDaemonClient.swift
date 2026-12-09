@@ -16,6 +16,9 @@ actor FakeDaemonClient: DaemonClientProtocol {
     private(set) var started = false
     private var isConnected = false
     private var lastID: UInt64 = 0
+    /// Every pane's history: its generation, oldest row and top row. Its scrollback rows
+    /// read `h` and their number.
+    private var history = (generation: UInt64(1), oldestRow: UInt64(0), topRow: UInt64(0))
 
     init() {
         (events, continuation) = DaemonEvents.makeStream()
@@ -56,6 +59,22 @@ actor FakeDaemonClient: DaemonClientProtocol {
             return .done(.init())
         case .detach, .sendInput:
             return .done(.init())
+        case .fetchRows(let fetch):
+            guard let (session, index) = pane(fetch.paneID) else {
+                throw Self.error(.paneNotFound)
+            }
+            guard fetch.historyGeneration == history.generation else {
+                throw Self.error(.historyChanged)
+            }
+            let columns = Int(sessions[session].panes[index].size.columns)
+            let first = max(fetch.firstRow, history.oldestRow)
+            let end = min(fetch.firstRow + UInt64(fetch.count), history.topRow)
+            return .rows(
+                .with {
+                    $0.historyGeneration = history.generation
+                    $0.firstRow = first
+                    $0.rows = (first..<max(first, end)).map { row("h\($0)", columns: columns) }
+                })
         case .resizePane(let resize):
             guard let (session, index) = pane(resize.paneID) else {
                 throw Self.error(.paneNotFound)
@@ -81,6 +100,19 @@ actor FakeDaemonClient: DaemonClientProtocol {
                     }
                 ]
             })
+    }
+
+    /// Sets every pane's history (see ``history``).
+    func setHistory(generation: UInt64, oldestRow: UInt64, topRow: UInt64) {
+        history = (generation, oldestRow, topRow)
+    }
+
+    /// The rows fetched, in order.
+    var fetches: [Range<UInt64>] {
+        requests.compactMap {
+            guard case .fetchRows(let fetch) = $0 else { return nil }
+            return fetch.firstRow..<fetch.firstRow + UInt64(fetch.count)
+        }
     }
 
     /// Ends every session, as another client might while this one isn't looking.

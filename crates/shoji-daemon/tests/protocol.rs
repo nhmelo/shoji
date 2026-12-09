@@ -263,6 +263,8 @@ struct Mirror {
     size: Option<wire::GridSize>,
     title: Option<String>,
     exit: Option<wire::ExitStatus>,
+    /// The history generation, oldest row and top row.
+    history: (u64, u64, u64),
 }
 
 impl Mirror {
@@ -272,6 +274,7 @@ impl Mirror {
                 let size = update.size.expect("set");
                 self.rows.resize(size.rows as usize, String::new());
                 self.size = Some(size);
+                self.history = (update.history_generation, update.oldest_row, update.top_row);
                 for row in update.rows {
                     self.rows[row.index as usize] = row.row.expect("set").text;
                 }
@@ -619,17 +622,64 @@ async fn capture_includes_the_scrollback_asked_for() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn scrollback_rows_are_fetched_by_row_number() {
+    let daemon = TestDaemon::start();
+    let mut client = daemon.connect().await;
+    let pane = pane_of(
+        &client
+            .create_with(wire::CreateSession {
+                name: String::new(),
+                pane: Some(wire::PaneSpec {
+                    command: vec![
+                        "/bin/sh".into(),
+                        "-c".into(),
+                        "for i in 0 1 2 3 4 5; do echo line$i; done; read line".into(),
+                    ],
+                    working_directory: "/".into(),
+                    environment: HashMap::new(),
+                }),
+                size: Some(wire::GridSize {
+                    rows: 3,
+                    columns: 20,
+                }),
+            })
+            .await,
+    );
+    client.attach(pane).await;
+    let mut mirror = Mirror::default();
+    mirror.wait_for_text(&mut client, "line5").await;
+    // Six lines and the line the cursor waits on; the screen shows the last three.
+    let (generation, oldest_row, top_row) = mirror.history;
+    assert_ne!(generation, 0);
+    assert_eq!((oldest_row, top_row), (0, 4));
+
+    let fetch = |pane_id, history_generation, first_row, count| {
+        request::Body::FetchRows(wire::FetchRows {
+            pane_id,
+            history_generation,
+            first_row,
+            count,
+        })
+    };
+    let reply::Result::Rows(rows) = client.request(fetch(pane, generation, 1, 100)).await else {
+        panic!("expected rows");
+    };
+    assert_eq!((rows.history_generation, rows.first_row), (generation, 1));
+    let texts: Vec<&str> = rows.rows.iter().map(|row| row.text.trim_end()).collect();
+    assert_eq!(texts, ["line1", "line2", "line3", "line4", "line5", ""]);
+
+    let error = client.error(fetch(pane, generation + 1, 0, 1)).await;
+    assert_eq!(code(&error), ErrorCode::HistoryChanged);
+    assert_eq!(error.details["history_generation"], generation.to_string());
+    let error = client.error(fetch(pane + 100, generation, 0, 1)).await;
+    assert_eq!(code(&error), ErrorCode::PaneNotFound);
+    daemon.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn requests_this_daemon_cannot_serve_are_errors_not_disconnects() {
     let daemon = TestDaemon::start();
     let mut client = daemon.connect().await;
-    let fetch = request::Body::FetchRows(wire::FetchRows {
-        pane_id: 1,
-        history_generation: 0,
-        first_row: 0,
-        count: 10,
-    });
-    assert_eq!(code(&client.error(fetch).await), ErrorCode::Unsupported);
-
     client.next_id += 1;
     client
         .send(client_message::Message::Request(wire::Request {

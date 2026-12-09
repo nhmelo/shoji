@@ -388,8 +388,14 @@ pub struct CapturedText {
 ///
 /// Rows are numbered from the first row the pane ever had: a row keeps its number as
 /// output scrolls it into the scrollback, until the scrollback is renumbered (a resize
-/// that rewraps lines, or clearing the scrollback). Each renumbering starts a new
-/// history generation; `ScreenUpdate` carries the current one.
+/// that rewraps lines, clearing the scrollback, a reset, or more output at once than the
+/// scrollback holds). Each renumbering starts a new history generation, whose rows are
+/// numbered from 0 again; `ScreenUpdate` carries the current one. Generation 0 is never
+/// used.
+///
+/// While the pane shows its alternate screen, which full-screen programs use and which
+/// has no scrollback, `oldest_row` is `top_row`: the main screen's scrollback keeps its
+/// numbers for when the program leaves.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct FetchRows {
     #[prost(uint64, tag = "1")]
@@ -400,7 +406,8 @@ pub struct FetchRows {
     /// The number of the first row wanted.
     #[prost(uint64, tag = "3")]
     pub first_row: u64,
-    /// How many rows, at most. The daemon may return fewer.
+    /// How many rows, at most. The daemon returns at most 500, and fewer if they wouldn't
+    /// fit in a frame.
     #[prost(uint32, tag = "4")]
     pub count: u32,
 }
@@ -409,8 +416,8 @@ pub struct FetchRows {
 pub struct Rows {
     #[prost(uint64, tag = "1")]
     pub history_generation: u64,
-    /// The number of `rows\[0\]`. Rows the pane no longer keeps are left out, so this may
-    /// be later than the row asked for.
+    /// The number of `rows\[0\]`. Rows the pane doesn't keep (older than `oldest_row`, or
+    /// below the screen) are left out, so this may be later than the row asked for.
     #[prost(uint64, tag = "2")]
     pub first_row: u64,
     #[prost(message, repeated, tag = "3")]
@@ -437,7 +444,8 @@ pub struct ScreenUpdate {
     /// The number of the screen's top row (see `FetchRows`).
     #[prost(uint64, tag = "5")]
     pub top_row: u64,
-    /// The number of the oldest row the pane still keeps.
+    /// The number of the oldest row the pane still keeps: `top_row` on the alternate
+    /// screen.
     #[prost(uint64, tag = "6")]
     pub oldest_row: u64,
     /// The history generation `top_row` and `oldest_row` belong to.

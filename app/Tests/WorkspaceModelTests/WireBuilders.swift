@@ -58,12 +58,18 @@ func update(
     }
 }
 
-/// A full-screen update for `pane`: each line of `lines` on its own row.
-func fullScreen(pane: UInt64, size: WireGridSize, _ lines: [String]) -> WireScreenUpdate {
+/// A full-screen update for `pane`: each line of `lines` on its own row, at `history`
+/// (generation, oldest row, top row) in the pane's history.
+func fullScreen(
+    pane: UInt64, size: WireGridSize, _ lines: [String],
+    history: (UInt64, UInt64, UInt64) = (1, 0, 0)
+) -> WireScreenUpdate {
     var rows: [UInt32: WireRow] = [:]
     for index in 0..<Int(size.rows) {
         rows[UInt32(index)] = row(
             index < lines.count ? lines[index] : "", columns: Int(size.columns))
     }
-    return update(pane: pane, size: size, rows: rows)
+    var update = update(pane: pane, size: size, rows: rows)
+    (update.historyGeneration, update.oldestRow, update.topRow) = history
+    return update
 }

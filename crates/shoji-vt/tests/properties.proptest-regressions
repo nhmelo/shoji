@@ -6,3 +6,4 @@
 # everyone who runs the test benefits from these saved cases.
 cc 85c70373487f3685c87bca2763f6a5eda9fc132430b4025947513e8eb93423f5 # shrinks to initial = GridSize { rows: 1, cols: 1 }, steps = [Feed([27, 91, 63, 50, 48, 50, 55, 108]), Feed([32, 27]), Update, Feed([101, 204, 129])]
 cc d1ff07d0fda3d728d5b6940ca248291108bc0aa4a0214d925ac8774f3ca17ecd # shrinks to initial = GridSize { rows: 1, cols: 1 }, steps = [Resize(GridSize { rows: 2, cols: 5 }), Feed([97, 98, 99, 230, 151, 165, 230, 156, 172, 230, 151, 165, 230, 156, 172]), Update, Feed([13, 32])]
+cc 493df787a02a81f41bd490541ae85046c6ebd58e42144911b56056c644090d8a # shrinks to initial = GridSize { rows: 4, cols: 37 }, steps = [Feed([27, 35, 56]), Resize(GridSize { rows: 1, cols: 1 }), Feed([27, 91, 63, 49, 48, 52, 57, 104]), Feed([27, 91, 63, 49, 48, 52, 57, 108])]

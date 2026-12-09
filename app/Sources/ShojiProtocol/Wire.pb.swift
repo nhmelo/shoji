@@ -1135,8 +1135,14 @@ public nonisolated struct WireCapturedText: Sendable {
 ///
 /// Rows are numbered from the first row the pane ever had: a row keeps its number as
 /// output scrolls it into the scrollback, until the scrollback is renumbered (a resize
-/// that rewraps lines, or clearing the scrollback). Each renumbering starts a new
-/// history generation; `ScreenUpdate` carries the current one.
+/// that rewraps lines, clearing the scrollback, a reset, or more output at once than the
+/// scrollback holds). Each renumbering starts a new history generation, whose rows are
+/// numbered from 0 again; `ScreenUpdate` carries the current one. Generation 0 is never
+/// used.
+///
+/// While the pane shows its alternate screen, which full-screen programs use and which
+/// has no scrollback, `oldest_row` is `top_row`: the main screen's scrollback keeps its
+/// numbers for when the program leaves.
 public nonisolated struct WireFetchRows: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -1150,7 +1156,8 @@ public nonisolated struct WireFetchRows: Sendable {
   /// The number of the first row wanted.
   public var firstRow: UInt64 = 0
 
-  /// How many rows, at most. The daemon may return fewer.
+  /// How many rows, at most. The daemon returns at most 500, and fewer if they wouldn't
+  /// fit in a frame.
   public var count: UInt32 = 0
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1166,8 +1173,8 @@ public nonisolated struct WireRows: Sendable {
 
   public var historyGeneration: UInt64 = 0
 
-  /// The number of `rows[0]`. Rows the pane no longer keeps are left out, so this may
-  /// be later than the row asked for.
+  /// The number of `rows[0]`. Rows the pane doesn't keep (older than `oldest_row`, or
+  /// below the screen) are left out, so this may be later than the row asked for.
   public var firstRow: UInt64 = 0
 
   public var rows: [WireRow] = []
@@ -1215,7 +1222,8 @@ public nonisolated struct WireScreenUpdate: Sendable {
   /// The number of the screen's top row (see `FetchRows`).
   public var topRow: UInt64 = 0
 
-  /// The number of the oldest row the pane still keeps.
+  /// The number of the oldest row the pane still keeps: `top_row` on the alternate
+  /// screen.
   public var oldestRow: UInt64 = 0
 
   /// The history generation `top_row` and `oldest_row` belong to.

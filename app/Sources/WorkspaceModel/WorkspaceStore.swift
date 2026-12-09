@@ -15,7 +15,9 @@ import TerminalRendering
 /// hands over; a store that falls behind gets fewer, merged updates, never a backlog.
 ///
 /// The view tells the store its size in cells with ``fit(_:)``; the pane on show is
-/// resized to it once the size settles, and new sessions start at it.
+/// resized to it once the size settles, and new sessions start at it. It scrolls the
+/// pane on show back through its scrollback with ``scroll(by:)``; the store fetches the
+/// rows around the view from the daemon ahead of time, and ``screen`` says what to draw.
 @MainActor
 @Observable
 public final class WorkspaceStore {
@@ -28,8 +30,9 @@ public final class WorkspaceStore {
     /// The pane on show, whose screen ``screen`` holds, or `nil` for none.
     public private(set) var shownPane: PaneID?
 
-    /// The latest screen of ``shownPane``, or `nil` until its first update arrives.
-    public private(set) var screen: ScreenSnapshot?
+    /// What to draw of ``shownPane``: its latest screen, or the part of its scrollback the
+    /// view is scrolled to. `nil` until the pane's first update arrives.
+    public private(set) var screen: ScrolledScreen?
 
     /// The pane `id` as the daemon last described it, or `nil` if it isn't listed.
     public func pane(_ id: PaneID) -> Pane? {
@@ -51,6 +54,11 @@ public final class WorkspaceStore {
     @ObservationIgnored private let inputStream: AsyncStream<(PaneID, PaneInput)>
     @ObservationIgnored private var viewSize: GridSize?
     @ObservationIgnored private var fitting: Task<Void, Never>?
+    @ObservationIgnored private var scrollback: Scrollback
+    /// Fetches rows for `scrollback`, one request at a time.
+    @ObservationIgnored private var fetching: Task<Void, Never>?
+    /// Whether the last fetch failed, so the next waits for something to change.
+    @ObservationIgnored private var fetchFailed = false
 
     /// Creates a store that mirrors the daemon `client` connects to. It does nothing
     /// until ``start()``.
@@ -66,6 +74,7 @@ public final class WorkspaceStore {
         self.client = client
         self.colors = colors
         self.clock = clock
+        scrollback = Scrollback(colors: colors)
         // Unbounded: input is small, and dropping a keystroke is never right.
         (inputStream, inputs) = AsyncStream.makeStream()
     }
@@ -153,7 +162,7 @@ public final class WorkspaceStore {
         let removed = sessions.remove(at: index)
         if removed.panes.contains(where: { $0.id == shownPane }) {
             shownPane = nil
-            screen = nil
+            clearScreen()
         }
     }
 
@@ -181,7 +190,7 @@ public final class WorkspaceStore {
         let previous = shownPane
         // Set first, so the pane's first update counts even if it overtakes the reply.
         shownPane = pane
-        screen = nil
+        clearScreen()
         if let previous {
             // The pane may have ended, or the connection with it; either way it's detached.
             _ = try? await client.send(.detach(.with { $0.paneID = previous.rawValue }))
@@ -196,12 +205,27 @@ public final class WorkspaceStore {
         await resizeShownPaneToView()
     }
 
-    /// Sends `input` to the program of the pane on show, after any input sent before it.
-    /// Does nothing if no pane is shown. Input a pane can't take, because its program
-    /// ended, is dropped.
+    /// Sends `input` to the program of the pane on show, after any input sent before it,
+    /// and scrolls to the bottom to show where it goes. Does nothing if no pane is shown.
+    /// Input a pane can't take, because its program ended, is dropped.
     public func send(_ input: PaneInput) {
         guard let shownPane else { return }
         inputs.yield((shownPane, input))
+        scrollToBottom()
+    }
+
+    /// Scrolls the pane on show by `rows` rows, fractions included: positive goes back
+    /// through the scrollback toward older rows. Scrolling stops at the oldest row the
+    /// pane keeps, and at the bottom, where the view follows the screen again.
+    public func scroll(by rows: Double) {
+        scrollback.scroll(by: rows)
+        showScrollback()
+    }
+
+    /// Scrolls the pane on show to the bottom, where the view follows the screen.
+    public func scrollToBottom() {
+        scrollback.scrollToBottom()
+        showScrollback()
     }
 
     /// Tells the store the view's size in cells. Once it has stayed the same for
@@ -260,7 +284,9 @@ public final class WorkspaceStore {
                 let pane = PaneID(update.paneID)
                 var screen = screens.removeValue(forKey: pane) ?? PaneScreen(colors: colors)
                 let snapshot = screen.apply(update)
-                if await store.take(snapshot, of: pane, size: GridSize(update.size)) {
+                let taken = await store.take(
+                    snapshot, history: RowHistory(update), of: pane, size: GridSize(update.size))
+                if taken {
                     screens[pane] = screen
                 }
             case .connected(let info):
@@ -282,9 +308,13 @@ public final class WorkspaceStore {
     }
 
     /// Shows `snapshot` if it's of the pane on show, and returns whether it was.
-    private func take(_ snapshot: ScreenSnapshot, of pane: PaneID, size: GridSize) -> Bool {
+    private func take(
+        _ snapshot: ScreenSnapshot, history: RowHistory, of pane: PaneID, size: GridSize
+    ) -> Bool {
         guard pane == shownPane else { return false }
-        screen = snapshot
+        scrollback.show(snapshot, history: history)
+        fetchFailed = false
+        showScrollback()
         // Only when it changed: every write to `sessions` notifies whoever observes it.
         if self.pane(pane)?.size != size {
             updatePane(pane) { $0.size = size }
@@ -304,7 +334,7 @@ public final class WorkspaceStore {
                     try await attach(shownPane)
                 } else {
                     self.shownPane = nil
-                    screen = nil
+                    clearScreen()
                 }
             }
             connection = .connected(info)
@@ -312,6 +342,61 @@ public final class WorkspaceStore {
         } catch {
             // The connection was lost again; the next `connected` tries again.
         }
+    }
+
+    /// Forgets the screen and scrollback of the pane that was on show.
+    private func clearScreen() {
+        scrollback = Scrollback(colors: colors)
+        fetching?.cancel()
+        fetching = nil
+        fetchFailed = false
+        screen = nil
+    }
+
+    /// Shows what ``scrollback`` has for the view, and fetches the rows it needs next.
+    private func showScrollback() {
+        screen = scrollback.screen
+        fetchRows()
+    }
+
+    /// Fetches the rows ``scrollback`` needs next, unless a fetch is under way or the
+    /// last one failed; each fetch that arrives starts the next.
+    private func fetchRows() {
+        guard fetching == nil, !fetchFailed, let pane = shownPane,
+            let (generation, rows) = scrollback.rowsToFetch()
+        else { return }
+        fetching = Task {
+            let result = try? await client.send(
+                .fetchRows(
+                    .with {
+                        $0.paneID = pane.rawValue
+                        $0.historyGeneration = generation
+                        $0.firstRow = rows.lowerBound
+                        $0.count = UInt32(rows.count)
+                    }))
+            // A cancelled fetch belongs to a pane no longer on show; leave the state, which
+            // is the next pane's, alone.
+            guard !Task.isCancelled else { return }
+            // A renumbering (HISTORY_CHANGED) is followed by an update with the new
+            // generation; other failures wait for the next change too.
+            guard case .rows(let fetched) = result else {
+                fetching = nil
+                fetchFailed = true
+                return
+            }
+            let rows = await Self.decode(fetched.rows, colors: colors)
+            guard !Task.isCancelled else { return }
+            scrollback.insert(rows, from: fetched.firstRow, generation: fetched.historyGeneration)
+            fetching = nil
+            showScrollback()
+        }
+    }
+
+    /// The cells of `rows`, decoded off the main thread.
+    @concurrent
+    private static func decode(_ rows: [WireRow], colors: TerminalColors) async -> [[Cell]] {
+        let decoder = RowDecoder(colors: colors)
+        return rows.map(decoder.cells(of:))
     }
 
     private func disconnected(because error: DaemonClientError) {

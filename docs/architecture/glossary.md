@@ -36,7 +36,7 @@ discuss and update the glossary first. Don't invent a synonym. Terms marked
 | **Screen version** (`ScreenVersion`) | A point in a pane's screen history. A client passes the version it last saw and gets the dirty region since then, with the rows' current contents; versions let any number of clients each get their own dirty region without the pane keeping anything per client. |
 | **Key event** (`KeyEvent`) | A keystroke as clients send it: the physical key (a W3C `KeyboardEvent.code` such as `KeyA`), modifiers, and the text it produced. The daemon encodes it into input bytes for the pane's keyboard modes. |
 | **Reply** | Bytes the VT engine writes back to a pane's program, answering a query in its output, such as a cursor position report. |
-| **Row number** | A row's position counted from the first row a pane ever had. Stable while output scrolls; renumbered only when a new *history generation* starts (a resize that rewraps lines, clearing the scrollback). |
+| **Row number** | A row's position counted from the first row a pane ever had. Stable while output scrolls; renumbered only when a new *history generation* starts (a resize that rewraps lines, clearing the scrollback, a reset, or more output at once than the scrollback holds). |
 | **Capture** | A pane's text as plain lines, the way a user copying it would get it: scrollback, then screen, with wrapped lines joined. |
 
 ## System

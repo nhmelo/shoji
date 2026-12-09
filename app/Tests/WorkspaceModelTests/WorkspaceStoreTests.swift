@@ -32,11 +32,19 @@ struct WorkspaceStoreTests {
 
     /// The text of the store's screen, row by row.
     private var lines: [String]? {
-        store.screen.map { snapshot in
-            (0..<snapshot.size.rows).map { row in
+        store.screen.map { screen in
+            let snapshot = screen.snapshot
+            return (0..<snapshot.size.rows).map { row in
                 String((0..<snapshot.size.columns).map { snapshot[row, $0].character })
             }
         }
+    }
+
+    /// The text of the `count` rows in view, trimmed.
+    private func rowsInView(_ count: Int) -> [String]? {
+        guard let screen = store.screen, let lines else { return nil }
+        let first = Int(screen.offset.rounded(.down))
+        return lines[first..<first + count].map { $0.trimmingCharacters(in: .whitespaces) }
     }
 
     /// Starts the store with one session, `work`, whose pane 7 is 2×4, and shows pane 7.
@@ -48,6 +56,57 @@ struct WorkspaceStoreTests {
         try await store.show(PaneID(7))
         daemon.post(.screenUpdated(fullScreen(pane: 7, size: size(2, 4), ["$ ls", "a b"])))
         try await eventually { lines == ["$ ls", "a b "] }
+    }
+
+    @Test func `scrolling back shows the scrollback, fetched ahead`() async throws {
+        try await showWork()
+        await daemon.setHistory(generation: 1, oldestRow: 0, topRow: 10)
+        daemon.post(
+            .screenUpdated(
+                fullScreen(pane: 7, size: size(2, 4), ["$ ls", "a b"], history: (1, 0, 10))))
+        // Three screens above the screen, before any scrolling.
+        try await eventually { await daemon.fetches == [4..<10] }
+        store.scroll(by: 2)
+        #expect(rowsInView(2) == ["h8", "h9"])
+        // Then three screens above the view.
+        try await eventually { await daemon.fetches == [4..<10, 2..<4] }
+        store.scroll(by: 8)
+        try await eventually { rowsInView(2) == ["h0", "h1"] }
+        #expect(await daemon.fetches == [4..<10, 2..<4, 0..<2])
+    }
+
+    @Test func `typing brings the view back to the bottom`() async throws {
+        try await showWork()
+        await daemon.setHistory(generation: 1, oldestRow: 0, topRow: 10)
+        daemon.post(
+            .screenUpdated(
+                fullScreen(pane: 7, size: size(2, 4), ["$ ls", "a b"], history: (1, 0, 10))))
+        try await eventually { await daemon.fetches.count == 1 }
+        store.scroll(by: 2)
+        store.send(.text("q"))
+        #expect(store.screen?.offset == 0)
+        #expect(rowsInView(2) == ["$ ls", "a b"])
+    }
+
+    @Test func `a refused fetch waits for the next update`() async throws {
+        try await showWork()
+        // The daemon has moved on to generation 2 since this update.
+        await daemon.setHistory(generation: 2, oldestRow: 0, topRow: 10)
+        daemon.post(
+            .screenUpdated(
+                fullScreen(pane: 7, size: size(2, 4), ["$ ls", "a b"], history: (1, 0, 10))))
+        try await eventually { await daemon.fetches.count == 1 }
+        store.scroll(by: 1)
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(await daemon.fetches.count == 1)
+
+        daemon.post(
+            .screenUpdated(
+                fullScreen(pane: 7, size: size(2, 4), ["$ ls", "a b"], history: (2, 0, 10))))
+        // The new generation starts the view at the bottom.
+        try await eventually { await daemon.fetches.count == 2 }
+        store.scroll(by: 1)
+        try await eventually { rowsInView(2) == ["h9", "$ ls"] }
     }
 
     @Test func `connecting mirrors the daemon's sessions`() async throws {

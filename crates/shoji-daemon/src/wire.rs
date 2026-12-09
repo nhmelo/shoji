@@ -7,10 +7,11 @@
 
 use std::collections::BTreeMap;
 
-use shoji_protocol as wire;
+use prost::Message as _;
+use shoji_protocol::{self as wire, MAX_FRAME_BYTES};
 use shoji_vt::{
     CellWidth, Color, Cursor, CursorShape, GridSize, Key, KeyAction, KeyEvent, Modifiers, Row,
-    Style, Underline,
+    Rows, Style, Underline,
 };
 
 use crate::sessions::{CreateError, LookupError, PaneInfo, SessionInfo};
@@ -115,6 +116,12 @@ impl RequestError {
                 format!("pane {id} failed; the daemon's log says why"),
             )
             .with("pane", &id),
+            PaneError::HistoryChanged { now } => Self::new(
+                wire::ErrorCode::HistoryChanged,
+                format!("pane {id}'s rows were renumbered; its history generation is {now}"),
+            )
+            .with("pane", &id)
+            .with("history_generation", now),
             _ => Self::new(
                 wire::ErrorCode::Internal,
                 format!("pane {id} couldn't carry out the request: {error}"),
@@ -278,6 +285,22 @@ pub(crate) fn wire_cursor(cursor: Cursor) -> wire::Cursor {
         }
         .into(),
     }
+}
+
+/// `read`, rows of history generation `generation`, as sent: without its last rows if
+/// they wouldn't all fit in a frame.
+pub(crate) fn wire_rows(generation: u64, read: &Rows) -> wire::Rows {
+    // The reply around the rows adds a few bytes; leave room for it.
+    const LIMIT: usize = MAX_FRAME_BYTES - 64;
+    let mut rows = wire::Rows {
+        history_generation: generation,
+        first_row: read.first_row,
+        rows: read.rows.iter().map(wire_row).collect(),
+    };
+    while rows.rows.len() > 1 && rows.encoded_len() > LIMIT {
+        rows.rows.truncate(rows.rows.len() / 2);
+    }
+    rows
 }
 
 /// A row in the protocol's compact form: its text, each cell's share of it, where wide

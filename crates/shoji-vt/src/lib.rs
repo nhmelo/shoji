@@ -11,6 +11,7 @@
 
 mod ffi;
 mod grid;
+mod history;
 mod key;
 mod render;
 mod screen;
@@ -18,6 +19,7 @@ mod style;
 mod terminal;
 
 pub use grid::{GridSize, ScrollbackLimit, ZeroGridSize};
+pub use history::{History, Rows};
 pub use key::{Key, KeyAction, KeyEvent, Modifiers, UnknownKey};
 pub use screen::{Cell, CellWidth, Cursor, CursorPosition, CursorShape, Row, Screen};
 pub use style::{Attributes, Color, Rgb, Style, Underline};

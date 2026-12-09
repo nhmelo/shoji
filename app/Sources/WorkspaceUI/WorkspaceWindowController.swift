@@ -69,13 +69,21 @@ final class WorkspaceWindowController: NSWindowController {
         for task in observing { task.cancel() }
     }
 
-    /// Follows the store: draws each new screen, and keeps the title and status current.
+    /// Follows the store: draws each new screen and scroll position, and keeps the title
+    /// and status current.
     private func observe() {
         let store = store
         observing.append(
             Task { [renderer] in
+                var shown: Int?
                 for await screen in Observations({ store.screen }) {
-                    if let screen { renderer.show(screen) }
+                    guard let screen else { continue }
+                    // A new offset alone only moves what's drawn.
+                    if screen.snapshotID != shown {
+                        renderer.show(screen.snapshot)
+                        shown = screen.snapshotID
+                    }
+                    renderer.scrollOffset = screen.offset * renderer.rowHeight
                 }
             })
         observing.append(

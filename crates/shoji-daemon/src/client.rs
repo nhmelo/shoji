@@ -19,7 +19,7 @@ use shoji_protocol::{
     self as wire, BUILD_ID, FrameError, FrameReader, MAX_FRAME_BYTES, PROTOCOL_VERSION,
     client_message, daemon_message, event, reply, request,
 };
-use shoji_vt::{Cursor, GridSize};
+use shoji_vt::{Cursor, GridSize, History};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
@@ -32,9 +32,13 @@ use crate::account::Account;
 use crate::sessions::{SessionId, Sessions};
 use crate::wire::{
     RequestError, grid_size, grid_size_or_default, key_event, session_name, wire_cursor,
-    wire_exit_status, wire_row, wire_session, wire_size,
+    wire_exit_status, wire_row, wire_rows, wire_session, wire_size,
 };
 use crate::{Pane, PaneId, PaneStatus, ScreenUpdate, ScreenVersion};
+
+/// The most rows one `FetchRows` returns, so a reply stays well inside a frame for
+/// ordinary rows; rarer heavy rows (many styles or graphemes) are trimmed to fit.
+const MAX_FETCHED_ROWS: u32 = 500;
 
 /// How long a client has to say hello after connecting.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -300,10 +304,20 @@ impl Connection {
                     .map_err(|error| RequestError::from_pane(id, &error))?;
                 Ok(reply::Result::CapturedText(wire::CapturedText { text }))
             }
-            Body::FetchRows(_) => Err(RequestError::new(
-                wire::ErrorCode::Unsupported,
-                "this daemon can't fetch rows yet",
-            )),
+            Body::FetchRows(fetch) => {
+                let id = PaneId(fetch.pane_id);
+                let pane = sessions.pane(id)?;
+                let count = fetch.count.min(MAX_FETCHED_ROWS);
+                let rows = fetch.first_row..fetch.first_row.saturating_add(count.into());
+                let read = pane
+                    .read_rows(fetch.history_generation, rows)
+                    .await
+                    .map_err(|error| RequestError::from_pane(id, &error))?;
+                Ok(reply::Result::Rows(wire_rows(
+                    fetch.history_generation,
+                    &read,
+                )))
+            }
         }
     }
 
@@ -350,7 +364,7 @@ async fn forward(pane: Arc<Pane>, outbox: mpsc::Sender<wire::DaemonMessage>) {
     let id = pane.id();
     let mut changes = pane.subscribe();
     let mut version = ScreenVersion::default();
-    let mut shown: Option<(GridSize, Cursor)> = None;
+    let mut shown: Option<(GridSize, Cursor, History)> = None;
     let mut exit_sent = false;
     loop {
         // Marking the change seen before reading the screen means a change made while
@@ -361,8 +375,9 @@ async fn forward(pane: Arc<Pane>, outbox: mpsc::Sender<wire::DaemonMessage>) {
         };
         version = update.version;
         let mut messages = Vec::new();
-        if !update.rows.is_empty() || shown != Some((update.size, update.cursor)) {
-            shown = Some((update.size, update.cursor));
+        let state = (update.size, update.cursor, update.history);
+        if !update.rows.is_empty() || shown != Some(state) {
+            shown = Some(state);
             screen_updates(id, &update, &mut messages);
         }
         if let Some(title) = update.title {
@@ -411,10 +426,9 @@ fn screen_updates(id: PaneId, update: &ScreenUpdate, out: &mut Vec<event::Event>
             size: Some(wire_size(update.size)),
             rows,
             cursor: Some(wire_cursor(update.cursor)),
-            // Row numbers and history generations come with fetching rows.
-            top_row: 0,
-            oldest_row: 0,
-            history_generation: 0,
+            top_row: update.history.top_row,
+            oldest_row: update.history.oldest_row,
+            history_generation: update.history.generation,
         })
     };
     split_to_fit(rows, &message, out);
