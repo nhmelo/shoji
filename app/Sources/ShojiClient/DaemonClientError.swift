@@ -12,7 +12,8 @@ public struct DaemonError: Error, Sendable, Equatable {
     /// Facts about it, such as the pane's id under `pane`.
     public let details: [String: String]
 
-    init(_ error: WireError) {
+    /// Wraps an error the daemon sent, or one a stand-in for it makes up.
+    public init(_ error: WireError) {
         code = error.code
         message = error.message
         details = error.details

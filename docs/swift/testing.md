@@ -53,7 +53,8 @@ fix the shared state instead of serializing.
 
 ### 5. Test models headlessly
 `WorkspaceModel` logic (layout math, focus rules, intent handling, reconnection behavior) is
-tested without AppKit, against a **fake daemon client** implementing the client protocol.
+tested without AppKit, against a **fake daemon client** implementing `DaemonClientProtocol`,
+whose events come from `DaemonEvents.makeStream()`, so they merge as the real client's do.
 This is the boundary we fake. See [../principles/testing.md](../principles/testing.md#5-use-test-doubles-only-at-boundaries-you-own).
 
 ### 6. Contract tests against the daemon's fixtures

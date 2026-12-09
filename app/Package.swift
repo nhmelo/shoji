@@ -50,6 +50,16 @@ let package = Package(
             dependencies: ["ShojiClient"],
             swiftSettings: engineSettings
         ),
+        .target(
+            name: "WorkspaceModel",
+            dependencies: ["ShojiClient", "ShojiProtocol", "TerminalRendering"],
+            swiftSettings: engineSettings
+        ),
+        .testTarget(
+            name: "WorkspaceModelTests",
+            dependencies: ["WorkspaceModel"],
+            swiftSettings: engineSettings
+        ),
         .executableTarget(
             name: "ShojiApp",
             dependencies: ["WorkspaceUI"],

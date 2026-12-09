@@ -31,6 +31,12 @@ public struct DaemonInfo: Sendable, Equatable {
 
     /// The protocol version it speaks. Its major version is this build's.
     public let version: WireProtocolVersion
+
+    /// Describes a daemon, such as one a stand-in for ``DaemonClient`` pretends to reach.
+    public init(buildID: String, version: WireProtocolVersion) {
+        self.buildID = buildID
+        self.version = version
+    }
 }
 
 /// The events of one client, in order, for one consumer at a time.
@@ -43,6 +49,28 @@ public struct DaemonInfo: Sendable, Equatable {
 /// are gone.
 public struct DaemonEvents: AsyncSequence, Sendable {
     let mailbox: EventMailbox
+
+    /// Makes events that the returned continuation posts, merged as described above,
+    /// such as for a stand-in for ``DaemonClient`` in tests.
+    public static func makeStream() -> (events: DaemonEvents, continuation: Continuation) {
+        let mailbox = EventMailbox()
+        return (DaemonEvents(mailbox: mailbox), Continuation(mailbox: mailbox))
+    }
+
+    /// Posts events to a ``DaemonEvents``.
+    public struct Continuation: Sendable {
+        let mailbox: EventMailbox
+
+        /// Adds `event`, merging it into a waiting event of the same pane where it can.
+        public func yield(_ event: DaemonEvent) {
+            mailbox.post(event)
+        }
+
+        /// Ends the events, dropping any still waiting: the consumer gets `nil` from now on.
+        public func finish() {
+            mailbox.finish()
+        }
+    }
 
     /// An iterator over the events. Iterators share the events: each event goes to one.
     public func makeAsyncIterator() -> Iterator {

@@ -14,7 +14,7 @@ A module is created in the change that gives it real code, never as an empty pla
 |---|---|---|---|
 | `ShojiProtocol` | exists | Wire types (generated from the protocol schema by `cargo xtask codegen`), framing | SwiftProtobuf |
 | `ShojiClient` | exists | The connection to the daemon (`DaemonClient`): finding and starting it, the handshake, request/reply, events, reconnection | `ShojiProtocol`, Network, Synchronization |
-| `WorkspaceModel` | planned | The app's mirror of daemon state (`WorkspaceStore`), intents, focus and layout logic; converts wire types to the app's own | `ShojiClient`, `ShojiProtocol` |
+| `WorkspaceModel` | exists | The app's mirror of daemon state (`WorkspaceStore`), intents, focus and layout logic; converts wire types to the app's own, and screen updates to `ScreenSnapshot`s off the main thread | `ShojiClient`, `ShojiProtocol`, `TerminalRendering`, Observation |
 | `TerminalRendering` | exists | `ScreenSnapshot` (what to draw), the Metal renderer, glyph atlas and frame building; the shaders in `Shaders/` | Metal, QuartzCore, Core Text, Core Graphics, `os` (signposts) |
 | `WorkspaceUI` | exists | AppKit windows, splits, pane views, input, menus; SwiftUI settings | All of the above, AppKit, SwiftUI |
 | `ShojiApp` (executable) | exists | App lifecycle, wiring dependencies together | `WorkspaceUI` |
@@ -27,8 +27,8 @@ stay `Wire…` types, and `WorkspaceModel` converts them to the app's types, onc
 rows in particular go from the wire straight into snapshots, without a copy in between.
 
 `ScreenSnapshot` is defined in `TerminalRendering`, the module that consumes it, and uses
-only plain value types (no Metal or Core Text types), so whatever builds snapshots from
-daemon updates can produce it without knowing how it's drawn.
+only plain value types (no Metal or Core Text types), so `WorkspaceModel` builds snapshots
+from daemon updates without knowing how they're drawn.
 
 ## Rules
 

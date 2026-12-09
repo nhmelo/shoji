@@ -11,7 +11,7 @@ import ShojiProtocol
 /// sent before it's back.
 ///
 /// Requests go to the daemon in the order they're sent, so input reaches a pane in order.
-public actor DaemonClient {
+public actor DaemonClient: DaemonClientProtocol {
     /// How long a started daemon gets to answer on its socket.
     private static let startTimeout = Duration.seconds(5)
     /// How much of that is left once the started daemon exits: another client's daemon
@@ -30,7 +30,7 @@ public actor DaemonClient {
     private let endpoint: DaemonEndpoint
     private let hello: WireClientHello
     private let clock: any Clock<Duration>
-    private let mailbox = EventMailbox()
+    private let continuation: DaemonEvents.Continuation
 
     private var connection: Connection?
     private var replies: [UInt64: CheckedContinuation<WireReply.OneOf_Result?, any Error>] = [:]
@@ -56,7 +56,7 @@ public actor DaemonClient {
             $0.buildID = buildID
             $0.clientName = clientName
         }
-        events = DaemonEvents(mailbox: mailbox)
+        (events, continuation) = DaemonEvents.makeStream()
     }
 
     /// Starts connecting, and keeps a connection until ``stop()``. Starting a client again
@@ -72,7 +72,7 @@ public actor DaemonClient {
         running?.cancel()
         connection?.close()
         disconnect(because: .notConnected)
-        mailbox.finish()
+        continuation.finish()
     }
 
     /// Sends a request and waits for the daemon's answer.
@@ -117,7 +117,7 @@ public actor DaemonClient {
                 let (connection, reader, info) = try await connect()
                 failures = 0
                 self.connection = connection
-                mailbox.post(.connected(info))
+                continuation.yield(.connected(info))
                 let reason = await serve(connection, reader: reader)
                 connection.close()
                 disconnect(because: .disconnected(reason: reason))
@@ -148,7 +148,7 @@ public actor DaemonClient {
         for continuation in waiting.values {
             continuation.resume(throwing: error)
         }
-        mailbox.post(.disconnected(error))
+        continuation.yield(.disconnected(error))
     }
 
     /// Connects to the daemon, starting one if nothing answers, and introduces the client.
@@ -223,7 +223,7 @@ public actor DaemonClient {
                         replies.removeValue(forKey: reply.requestID)?.resume(
                             returning: reply.result)
                     case .event(let event):
-                        if let event = DaemonEvent(event) { mailbox.post(event) }
+                        if let event = DaemonEvent(event) { continuation.yield(event) }
                     case .hello, nil:
                         return "the daemon sent a message out of turn"
                     }
