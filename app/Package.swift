@@ -45,9 +45,14 @@ let package = Package(
             dependencies: ["ShojiProtocol"],
             swiftSettings: engineSettings
         ),
+        .target(
+            name: "ShojiTestClocks",
+            path: "Tests/ShojiTestClocks",
+            swiftSettings: engineSettings
+        ),
         .testTarget(
             name: "ShojiClientTests",
-            dependencies: ["ShojiClient"],
+            dependencies: ["ShojiClient", "ShojiTestClocks"],
             swiftSettings: engineSettings
         ),
         .target(
@@ -57,12 +62,12 @@ let package = Package(
         ),
         .testTarget(
             name: "WorkspaceModelTests",
-            dependencies: ["WorkspaceModel"],
+            dependencies: ["WorkspaceModel", "ShojiTestClocks"],
             swiftSettings: engineSettings
         ),
         .executableTarget(
             name: "ShojiApp",
-            dependencies: ["WorkspaceUI"],
+            dependencies: ["ShojiClient", "TerminalRendering", "WorkspaceModel", "WorkspaceUI"],
             swiftSettings: uiSettings
         ),
         .target(
@@ -80,11 +85,12 @@ let package = Package(
         ),
         .target(
             name: "WorkspaceUI",
+            dependencies: ["ShojiClient", "TerminalRendering", "WorkspaceModel"],
             swiftSettings: uiSettings
         ),
         .testTarget(
             name: "WorkspaceUITests",
-            dependencies: ["WorkspaceUI"],
+            dependencies: ["ShojiClient", "ShojiProtocol", "WorkspaceModel", "WorkspaceUI"],
             swiftSettings: uiSettings
         ),
     ],

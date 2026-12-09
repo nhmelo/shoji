@@ -43,6 +43,19 @@ struct SurfaceRendererTests {
         #expect(!idleForNewOffset)
     }
 
+    @Test func fitsWholeCellsAndPlacesThemInPoints() {
+        let cell = harness.pixelSize(of: GridSize(rows: 1, columns: 1), scale: 2)
+        let size = CGSize(
+            width: (Double(cell.width) * 7 + 1) / 2, height: (Double(cell.height) * 3 + 1) / 2)
+        #expect(renderer.gridSize(fitting: size) == GridSize(rows: 3, columns: 7))
+        #expect(renderer.gridSize(fitting: .zero) == GridSize(rows: 1, columns: 1))
+        #expect(
+            renderer.frame(ofRow: 2, column: 3)
+                == CGRect(
+                    x: Double(cell.width) * 3 / 2, y: Double(cell.height) * 2 / 2,
+                    width: Double(cell.width) / 2, height: Double(cell.height) / 2))
+    }
+
     /// Waits for `condition` to hold, failing after `timeout`. The display link calls back
     /// on the main run loop, which runs while this task is suspended.
     private func waitUntil(

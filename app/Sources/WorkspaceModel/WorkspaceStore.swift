@@ -13,6 +13,9 @@ import TerminalRendering
 ///
 /// Screen updates become snapshots off the main thread, one per update the client
 /// hands over; a store that falls behind gets fewer, merged updates, never a backlog.
+///
+/// The view tells the store its size in cells with ``fit(_:)``; the pane on show is
+/// resized to it once the size settles, and new sessions start at it.
 @MainActor
 @Observable
 public final class WorkspaceStore {
@@ -28,9 +31,26 @@ public final class WorkspaceStore {
     /// The latest screen of ``shownPane``, or `nil` until its first update arrives.
     public private(set) var screen: ScreenSnapshot?
 
+    /// The pane `id` as the daemon last described it, or `nil` if it isn't listed.
+    public func pane(_ id: PaneID) -> Pane? {
+        sessions.lazy.flatMap(\.panes).first { $0.id == id }
+    }
+
+    /// How long the view's size must stay the same before the pane on show is resized
+    /// to it: programs redraw on every resize, so none is sent mid-drag.
+    public static let resizeDelay = Duration.milliseconds(100)
+
+    /// The size new sessions start at before the view has told its own.
+    public static let defaultSize = GridSize(rows: 24, columns: 80)
+
     @ObservationIgnored private let client: any DaemonClientProtocol
     @ObservationIgnored private let colors: TerminalColors
+    @ObservationIgnored private let clock: any Clock<Duration>
     @ObservationIgnored private var mirroring: Task<Void, Never>?
+    @ObservationIgnored private let inputs: AsyncStream<(PaneID, PaneInput)>.Continuation
+    @ObservationIgnored private let inputStream: AsyncStream<(PaneID, PaneInput)>
+    @ObservationIgnored private var viewSize: GridSize?
+    @ObservationIgnored private var fitting: Task<Void, Never>?
 
     /// Creates a store that mirrors the daemon `client` connects to. It does nothing
     /// until ``start()``.
@@ -38,9 +58,16 @@ public final class WorkspaceStore {
     /// - Parameters:
     ///   - client: The connection to the daemon. The store is its events' only reader.
     ///   - colors: The colors screens use where their programs set none.
-    public init(client: any DaemonClientProtocol, colors: TerminalColors = .standard) {
+    ///   - clock: Times the wait before resizing (see ``fit(_:)``).
+    public init(
+        client: any DaemonClientProtocol, colors: TerminalColors = .standard,
+        clock: any Clock<Duration> = ContinuousClock()
+    ) {
         self.client = client
         self.colors = colors
+        self.clock = clock
+        // Unbounded: input is small, and dropping a keystroke is never right.
+        (inputStream, inputs) = AsyncStream.makeStream()
     }
 
     /// Starts the client and mirrors its daemon until the client stops. Starting again
@@ -50,20 +77,58 @@ public final class WorkspaceStore {
         let events = client.events
         let colors = colors
         mirroring = Task { await Self.mirror(events, into: self, colors: colors) }
+        Task { [client, inputStream] in
+            // One at a time, so the program gets input in the order it was typed.
+            for await (pane, input) in inputStream {
+                _ = try? await client.send(
+                    .sendInput(
+                        .with {
+                            $0.paneID = pane.rawValue
+                            $0.input = input.wire
+                        }))
+            }
+        }
         await client.start()
     }
 
     // MARK: - Intents
 
+    /// Shows a pane if none is shown: the first of the daemon's panes whose program
+    /// still runs, or else a new session's.
+    ///
+    /// - Throws: ``DaemonClientError`` if the daemon couldn't be asked, or refused.
+    public func open() async throws {
+        guard shownPane == nil else { return }
+        let running = sessions.lazy.flatMap(\.panes).first { $0.exitStatus == nil }
+        if let running {
+            try await show(running.id)
+        } else {
+            try await openNewSession()
+        }
+    }
+
+    /// Creates a session running the user's login shell, at the view's size, and shows
+    /// its pane.
+    ///
+    /// - Throws: ``DaemonClientError`` if the daemon couldn't be asked, or refused.
+    public func openNewSession() async throws {
+        let session = try await createSession()
+        try await show(session.panes[0].id)
+    }
+
     /// Creates a session running the user's login shell, and adds it to ``sessions``.
     ///
     /// - Parameters:
     ///   - name: Its name, or `nil` to let the daemon name it after its id.
-    ///   - size: Its pane's size.
+    ///   - size: Its pane's size, or `nil` for the view's (``defaultSize`` until
+    ///     ``fit(_:)``).
     /// - Returns: The new session.
     /// - Throws: ``DaemonClientError``, such as the daemon's `NAME_TAKEN` refusal.
     @discardableResult
-    public func createSession(named name: String? = nil, size: GridSize) async throws -> Session {
+    public func createSession(named name: String? = nil, size: GridSize? = nil) async throws
+        -> Session
+    {
+        let size = size ?? viewSize ?? Self.defaultSize
         let result = try await client.send(
             .createSession(
                 .with {
@@ -92,6 +157,20 @@ public final class WorkspaceStore {
         }
     }
 
+    /// Ends every session, as "Quit and End All Sessions" does. Sessions that ended
+    /// meanwhile are skipped.
+    ///
+    /// - Throws: ``DaemonClientError`` if the daemon couldn't be asked.
+    public func killAllSessions() async throws {
+        for session in sessions.map(\.id) {
+            do {
+                try await killSession(session)
+            } catch DaemonClientError.daemon(let error) where error.code == .sessionNotFound {
+                sessions.removeAll { $0.id == session }
+            }
+        }
+    }
+
     /// Shows `pane`: attaches to it, and detaches from the pane shown before. ``screen``
     /// is `nil` until the pane's first update arrives.
     ///
@@ -114,6 +193,31 @@ public final class WorkspaceStore {
             if shownPane == pane { shownPane = nil }
             throw error
         }
+        await resizeShownPaneToView()
+    }
+
+    /// Sends `input` to the program of the pane on show, after any input sent before it.
+    /// Does nothing if no pane is shown. Input a pane can't take, because its program
+    /// ended, is dropped.
+    public func send(_ input: PaneInput) {
+        guard let shownPane else { return }
+        inputs.yield((shownPane, input))
+    }
+
+    /// Tells the store the view's size in cells. Once it has stayed the same for
+    /// ``resizeDelay``, the pane on show is resized to it.
+    public func fit(_ size: GridSize) {
+        guard size != viewSize else { return }
+        viewSize = size
+        fitting?.cancel()
+        fitting = Task { [clock] in
+            do {
+                try await clock.sleep(for: Self.resizeDelay)
+            } catch {
+                return  // A newer size replaced this one.
+            }
+            await resizeShownPaneToView()
+        }
     }
 
     /// Resizes a pane's screen. Its program learns the new size, and the pane's next
@@ -129,6 +233,14 @@ public final class WorkspaceStore {
                 }))
         guard case .done = result else { unexpected(result, for: "resizing a pane") }
         updatePane(pane) { $0.size = size }
+    }
+
+    /// Resizes the pane on show to the view's size, if they differ.
+    private func resizeShownPaneToView() async {
+        guard let shownPane, let viewSize, pane(shownPane)?.size != viewSize else { return }
+        // Failing is fine: the pane ended, or the daemon went away and the size is
+        // sent again on showing the pane after reconnecting.
+        try? await resize(shownPane, to: viewSize)
     }
 
     // MARK: - Mirroring
@@ -174,7 +286,7 @@ public final class WorkspaceStore {
         guard pane == shownPane else { return false }
         screen = snapshot
         // Only when it changed: every write to `sessions` notifies whoever observes it.
-        if !sessions.contains(where: { $0.panes.contains { $0.id == pane && $0.size == size } }) {
+        if self.pane(pane)?.size != size {
             updatePane(pane) { $0.size = size }
         }
         return true
@@ -182,9 +294,9 @@ public final class WorkspaceStore {
 
     /// Mirrors a newly connected daemon: lists its sessions, and attaches to the pane on
     /// show again if it's still there. Events wait meanwhile, so the pane's first update
-    /// finds it shown.
+    /// finds it shown. ``connection`` says `connected` only once that's done, so whoever
+    /// acts on it sees the daemon's sessions.
     private func connected(to info: DaemonInfo) async {
-        connection = .connected(info)
         do {
             try await refreshSessions()
             if let shownPane {
@@ -195,6 +307,8 @@ public final class WorkspaceStore {
                     screen = nil
                 }
             }
+            connection = .connected(info)
+            await resizeShownPaneToView()
         } catch {
             // The connection was lost again; the next `connected` tries again.
         }

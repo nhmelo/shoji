@@ -1,5 +1,6 @@
 import ShojiClient
 import ShojiProtocol
+import ShojiTestClocks
 import TerminalRendering
 import Testing
 
@@ -8,18 +9,19 @@ import Testing
 @MainActor
 struct WorkspaceStoreTests {
     private let daemon = FakeDaemonClient()
+    private let clock = ManualClock()
     private let store: WorkspaceStore
 
     init() {
-        store = WorkspaceStore(client: daemon)
+        store = WorkspaceStore(client: daemon, clock: clock)
     }
 
     /// Waits until `condition` holds, as the store applies events on its own time.
     private func eventually(
-        _ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation
+        _ condition: () async -> Bool, sourceLocation: SourceLocation = #_sourceLocation
     ) async throws {
         let deadline = ContinuousClock.now + .seconds(5)
-        while !condition() {
+        while await !condition() {
             guard ContinuousClock.now < deadline else {
                 Issue.record("timed out waiting", sourceLocation: sourceLocation)
                 return
@@ -176,5 +178,78 @@ struct WorkspaceStoreTests {
         #expect(store.sessions.isEmpty)
         #expect(store.shownPane == nil && store.screen == nil)
         await #expect(throws: DaemonClientError.self) { try await store.killSession(SessionID(1)) }
+    }
+
+    @Test func `opening shows the first pane whose program still runs`() async throws {
+        await daemon.addSession(id: 1, name: "done", pane: 7, size: size(2, 4))
+        await daemon.addSession(id: 2, name: "live", pane: 8, size: size(2, 4))
+        await store.start()
+        await daemon.connect()
+        try await eventually { store.connection != .connecting }
+        daemon.post(
+            .paneExited(
+                .with {
+                    $0.paneID = 7
+                    $0.status = .with { $0.code = 0 }
+                }))
+        try await eventually { store.sessions[0].panes[0].exitStatus != nil }
+
+        try await store.open()
+        #expect(store.shownPane == PaneID(8))
+        try await store.open()
+        #expect(await daemon.attached == [8], "opening again keeps the pane on show")
+    }
+
+    @Test func `opening with no running pane starts a session at the view's size`() async throws {
+        await store.start()
+        await daemon.connect()
+        try await eventually { store.connection != .connecting }
+        store.fit(GridSize(rows: 30, columns: 100))
+
+        try await store.open()
+        let pane = try #require(store.sessions.first?.panes.first)
+        #expect(pane.size == GridSize(rows: 30, columns: 100))
+        #expect(store.shownPane == pane.id)
+    }
+
+    @Test func `input goes to the pane on show, in order`() async throws {
+        store.send(.text("dropped: nothing is shown"))
+        try await showWork()
+        store.send(.text("ls"))
+        store.send(.key(KeyEvent(code: "Enter", action: .press, text: "\r")))
+        store.send(.paste("echo hi"))
+        try await eventually { await daemon.inputs.count == 3 }
+        #expect(await daemon.inputs == ["7: text ls", "7: key Enter \r", "7: paste echo hi"])
+    }
+
+    @Test func `the pane on show takes the view's size once it settles`() async throws {
+        try await showWork()
+        store.fit(GridSize(rows: 10, columns: 40))
+        await clock.sleeperArrives()
+        store.fit(GridSize(rows: 12, columns: 50))
+        clock.advance(by: WorkspaceStore.resizeDelay / 2)
+        await clock.sleeperArrives()
+        #expect(await daemon.resizes.isEmpty, "nothing is sent while the size changes")
+
+        clock.advance(by: WorkspaceStore.resizeDelay)
+        try await eventually { await !daemon.resizes.isEmpty }
+        #expect(await daemon.resizes.map(\.size) == [size(12, 50)])
+        #expect(store.sessions[0].panes[0].size == GridSize(rows: 12, columns: 50))
+    }
+
+    @Test func `a pane shown after fitting is resized to the view at once`() async throws {
+        await daemon.addSession(id: 2, name: "logs", pane: 8, size: size(1, 3))
+        try await showWork()
+        store.fit(GridSize(rows: 2, columns: 4))
+        try await store.show(PaneID(8))
+        #expect(await daemon.resizes.map(\.paneID) == [8])
+    }
+
+    @Test func `ending all sessions`() async throws {
+        await daemon.addSession(id: 2, name: "logs", pane: 8, size: size(1, 3))
+        try await showWork()
+        try await store.killAllSessions()
+        #expect(store.sessions.isEmpty && store.shownPane == nil)
+        #expect(await daemon.sessions.isEmpty)
     }
 }

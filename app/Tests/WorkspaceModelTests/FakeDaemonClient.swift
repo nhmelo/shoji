@@ -54,7 +54,7 @@ actor FakeDaemonClient: DaemonClientProtocol {
         case .attach(let attach):
             guard pane(attach.paneID) != nil else { throw Self.error(.paneNotFound) }
             return .done(.init())
-        case .detach:
+        case .detach, .sendInput:
             return .done(.init())
         case .resizePane(let resize):
             guard let (session, index) = pane(resize.paneID) else {
@@ -113,6 +113,18 @@ actor FakeDaemonClient: DaemonClientProtocol {
     /// The panes detached from, in order.
     var detached: [UInt64] {
         requests.compactMap { if case .detach(let detach) = $0 { detach.paneID } else { nil } }
+    }
+
+    /// The input sent, in order, as `pane: input`.
+    var inputs: [String] {
+        requests.compactMap { request in
+            guard case .sendInput(let send) = request, let input = send.input else { return nil }
+            return switch input {
+            case .key(let key): "\(send.paneID): key \(key.code) \(key.text)"
+            case .text(let text): "\(send.paneID): text \(text)"
+            case .paste(let text): "\(send.paneID): paste \(text)"
+            }
+        }
     }
 
     /// The resize requests, in order.

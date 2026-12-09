@@ -1,0 +1,112 @@
+import AppKit
+import Observation
+import TerminalRendering
+import WorkspaceModel
+
+/// The window that shows the pane on show: its screen, its title, and what's wrong
+/// when it can't be used.
+///
+/// When the store connects with no pane on show, the window opens one (see
+/// ``WorkspaceStore/open()``).
+final class WorkspaceWindowController: NSWindowController {
+    private let store: WorkspaceStore
+    private let renderer: SurfaceRenderer
+    private let appBuildID: String
+    private let problemLabel = NSTextField(wrappingLabelWithString: "")
+    /// The rounded panel ``problemLabel`` sits in, over the pane's screen.
+    private let problemPanel = NSView()
+    private var observing: [Task<Void, Never>] = []
+
+    /// Creates the window, showing what `store` mirrors with `renderer`.
+    init(store: WorkspaceStore, renderer: SurfaceRenderer, appBuildID: String) {
+        self.store = store
+        self.renderer = renderer
+        self.appBuildID = appBuildID
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 500),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered, defer: false)
+        window.title = "shoji"
+        window.tabbingMode = .disallowed
+        super.init(window: window)
+
+        let terminal = TerminalView(renderer: renderer, store: store)
+        window.contentView = terminal
+        window.initialFirstResponder = terminal
+        problemLabel.alignment = .center
+        problemLabel.translatesAutoresizingMaskIntoConstraints = false
+        problemPanel.isHidden = true
+        problemPanel.wantsLayer = true
+        problemPanel.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        problemPanel.layer?.cornerRadius = 10
+        problemPanel.layer?.borderWidth = 1
+        problemPanel.layer?.borderColor = NSColor.separatorColor.cgColor
+        problemPanel.translatesAutoresizingMaskIntoConstraints = false
+        problemPanel.addSubview(problemLabel)
+        terminal.addSubview(problemPanel)
+        NSLayoutConstraint.activate([
+            problemLabel.leadingAnchor.constraint(
+                equalTo: problemPanel.leadingAnchor, constant: 20),
+            problemLabel.trailingAnchor.constraint(
+                equalTo: problemPanel.trailingAnchor, constant: -20),
+            problemLabel.topAnchor.constraint(equalTo: problemPanel.topAnchor, constant: 14),
+            problemLabel.bottomAnchor.constraint(equalTo: problemPanel.bottomAnchor, constant: -14),
+            problemPanel.centerXAnchor.constraint(equalTo: terminal.centerXAnchor),
+            problemPanel.centerYAnchor.constraint(equalTo: terminal.centerYAnchor),
+            problemPanel.widthAnchor.constraint(
+                lessThanOrEqualTo: terminal.widthAnchor, multiplier: 0.8),
+        ])
+        window.center()
+        observe()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("WorkspaceWindowController isn't loaded from archives")
+    }
+
+    isolated deinit {
+        for task in observing { task.cancel() }
+    }
+
+    /// Follows the store: draws each new screen, and keeps the title and status current.
+    private func observe() {
+        let store = store
+        observing.append(
+            Task { [renderer] in
+                for await screen in Observations({ store.screen }) {
+                    if let screen { renderer.show(screen) }
+                }
+            })
+        observing.append(
+            Task { [weak self] in
+                for await (connection, pane) in Observations({
+                    (store.connection, store.shownPane.flatMap(store.pane))
+                }) {
+                    self?.update(connection: connection, pane: pane)
+                }
+            })
+    }
+
+    private func update(connection: ConnectionState, pane: Pane?) {
+        let status = WorkspaceStatus(connection: connection, pane: pane, appBuildID: appBuildID)
+        showProblem(status.problem)
+        window?.subtitle = status.note ?? ""
+        window?.title = pane?.title ?? "shoji"
+        if case .connected = connection, store.shownPane == nil {
+            Task {
+                do {
+                    try await store.open()
+                } catch {
+                    showProblem(error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    /// Shows `problem` over the pane's screen, or hides the panel for `nil`.
+    private func showProblem(_ problem: String?) {
+        problemLabel.stringValue = problem ?? ""
+        problemPanel.isHidden = problem == nil
+    }
+}

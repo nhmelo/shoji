@@ -17,7 +17,7 @@ A module is created in the change that gives it real code, never as an empty pla
 | `WorkspaceModel` | exists | The app's mirror of daemon state (`WorkspaceStore`), intents, focus and layout logic; converts wire types to the app's own, and screen updates to `ScreenSnapshot`s off the main thread | `ShojiClient`, `ShojiProtocol`, `TerminalRendering`, Observation |
 | `TerminalRendering` | exists | `ScreenSnapshot` (what to draw), the Metal renderer, glyph atlas and frame building; the shaders in `Shaders/` | Metal, QuartzCore, Core Text, Core Graphics, `os` (signposts) |
 | `WorkspaceUI` | exists | AppKit windows, splits, pane views, input, menus; SwiftUI settings | All of the above, AppKit, SwiftUI |
-| `ShojiApp` (executable) | exists | App lifecycle, wiring dependencies together | `WorkspaceUI` |
+| `ShojiApp` (executable) | exists | App lifecycle, wiring dependencies together | All of the above, AppKit, Metal |
 
 **Dependency direction is one-way.** Only `WorkspaceUI` and the app import AppKit.
 `WorkspaceModel` has no UI imports, so its logic is testable headlessly.

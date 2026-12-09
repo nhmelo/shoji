@@ -5,15 +5,26 @@ import AppKit
 /// Every app command lives in a menu, so it's discoverable and can be remapped in System
 /// Settings. See docs/swift/appkit-ui.md.
 public enum MainMenu {
-    /// Builds the menu bar for an app named `appName`.
+    /// Makes the menu bar of an app named `appName` the app's, with AppKit listing the
+    /// app's windows in its Window menu.
     ///
-    /// - Parameter appName: The name shown in items such as "Quit shoji".
-    /// - Returns: A menu bar to assign to `NSApplication.mainMenu`.
-    public static func make(appName: String) -> NSMenu {
+    /// - Parameters:
+    ///   - app: The app to give the menu bar.
+    ///   - appName: The name shown in items such as "Quit shoji".
+    public static func install(in app: NSApplication, appName: String) {
+        let windowMenu = windowMenu()
+        app.mainMenu = make(appName: appName, windowMenu: windowMenu)
+        app.windowsMenu = windowMenu
+    }
+
+    /// The menu bar for an app named `appName`, ending with `windowMenu`.
+    static func make(appName: String, windowMenu: NSMenu = windowMenu()) -> NSMenu {
         let menuBar = NSMenu()
-        let appMenuItem = NSMenuItem()
-        appMenuItem.submenu = appMenu(appName: appName)
-        menuBar.addItem(appMenuItem)
+        for menu in [appMenu(appName: appName), fileMenu(), editMenu(), windowMenu] {
+            let item = NSMenuItem()
+            item.submenu = menu
+            menuBar.addItem(item)
+        }
         return menuBar
     }
 
@@ -47,6 +58,62 @@ public enum MainMenu {
             withTitle: "Quit \(appName)",
             action: #selector(NSApplication.terminate(_:)),
             keyEquivalent: "q"
+        )
+        let quitAndEnd = menu.addItem(
+            withTitle: "Quit and End All Sessions",
+            action: #selector(AppController.quitAndEndAllSessions(_:)),
+            keyEquivalent: "q"
+        )
+        quitAndEnd.keyEquivalentModifierMask = [.command, .option]
+        return menu
+    }
+
+    /// File: New Session.
+    private static func fileMenu() -> NSMenu {
+        let menu = NSMenu(title: "File")
+        menu.addItem(
+            withTitle: "New Session",
+            action: #selector(AppController.newSession(_:)),
+            keyEquivalent: "n"
+        )
+        return menu
+    }
+
+    /// Edit: Paste, into the pane on show.
+    private static func editMenu() -> NSMenu {
+        let menu = NSMenu(title: "Edit")
+        menu.addItem(
+            withTitle: "Paste",
+            action: #selector(NSText.paste(_:)),
+            keyEquivalent: "v"
+        )
+        return menu
+    }
+
+    /// The standard Window menu: Minimize, Zoom, full screen and Bring All to Front.
+    private static func windowMenu() -> NSMenu {
+        let menu = NSMenu(title: "Window")
+        menu.addItem(
+            withTitle: "Minimize",
+            action: #selector(NSWindow.performMiniaturize(_:)),
+            keyEquivalent: "m"
+        )
+        menu.addItem(
+            withTitle: "Zoom",
+            action: #selector(NSWindow.performZoom(_:)),
+            keyEquivalent: ""
+        )
+        let fullScreen = menu.addItem(
+            withTitle: "Enter Full Screen",
+            action: #selector(NSWindow.toggleFullScreen(_:)),
+            keyEquivalent: "f"
+        )
+        fullScreen.keyEquivalentModifierMask = [.command, .control]
+        menu.addItem(.separator())
+        menu.addItem(
+            withTitle: "Bring All to Front",
+            action: #selector(NSApplication.arrangeInFront(_:)),
+            keyEquivalent: ""
         )
         return menu
     }

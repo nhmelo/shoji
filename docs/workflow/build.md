@@ -146,6 +146,10 @@ The daemon and CLI take the channel too (`shojid --channel dev|release` and
 (lock and socket) and log directory, so a dev build can never attach to or restart the
 daemon that holds your real shells.
 
+To try a build without even the dev daemon's sessions, such as an agent checking a change,
+open the app's executable with `SHOJI_DAEMON_DIR` set to an empty directory: the app starts
+a daemon of its own there, keeping its socket in `state/` and its logs in `logs/`.
+
 ### 6. One build, one identity
 `xtask` stamps a **build id** into the bundle's `Info.plist` (`ShojiBuildID`): the version,
 the commit, and `.dirty` if the tree had uncommitted changes, e.g. `0.1.0+3f2a9c1b7d04`.

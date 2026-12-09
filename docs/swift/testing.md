@@ -47,7 +47,7 @@ fix the shared state instead of serializing.
 ### 4. Async tests, events and time
 - Mark tests `async` and `await` directly.
 - Verify that events happen with `confirmation(expectedCount:)`, not with sleeps.
-- Inject time: types that wait or debounce take a `some Clock<Duration>`, and tests pass a controllable test clock.
+- Inject time: types that wait or debounce take a `some Clock<Duration>`, and tests pass `ManualClock` (the `ShojiTestClocks` target, shared by the test targets), which moves only when the test advances it.
 - Wait on conditions with a timeout. Never `Task.sleep` to "give it time".
 - A test blocked in a synchronous call can't be cancelled, so `cargo xtask test` stops the whole Swift run if it takes 5 minutes. When that happens, find the blocked test with `sample` on the test helper process before rerunning.
 

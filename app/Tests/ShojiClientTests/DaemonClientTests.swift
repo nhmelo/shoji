@@ -1,5 +1,6 @@
 import Foundation
 import ShojiProtocol
+import ShojiTestClocks
 import Testing
 
 @testable import ShojiClient

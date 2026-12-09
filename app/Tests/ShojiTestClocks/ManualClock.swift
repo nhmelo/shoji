@@ -1,19 +1,23 @@
 import Synchronization
 
 /// A clock that moves only when a test advances it, so waits on it take no real time.
-final class ManualClock: Clock, Sendable {
-    struct Instant: InstantProtocol {
+public final class ManualClock: Clock, Sendable {
+    /// A point in the clock's time: how far it has been advanced.
+    public struct Instant: InstantProtocol {
         let offset: Duration
 
-        func advanced(by duration: Duration) -> Instant {
+        /// The instant `duration` after this one.
+        public func advanced(by duration: Duration) -> Instant {
             Instant(offset: offset + duration)
         }
 
-        func duration(to other: Instant) -> Duration {
+        /// How long from this instant to `other`.
+        public func duration(to other: Instant) -> Duration {
             other.offset - offset
         }
 
-        static func < (left: Instant, right: Instant) -> Bool {
+        /// Whether `left` comes before `right`.
+        public static func < (left: Instant, right: Instant) -> Bool {
             left.offset < right.offset
         }
     }
@@ -33,11 +37,17 @@ final class ManualClock: Clock, Sendable {
 
     private let state = Mutex(State())
 
-    var now: Instant { state.withLock { $0.now } }
+    /// Creates a clock at time zero.
+    public init() {}
 
-    var minimumResolution: Duration { .zero }
+    /// The time the test has advanced the clock to.
+    public var now: Instant { state.withLock { $0.now } }
 
-    func sleep(until deadline: Instant, tolerance: Duration?) async throws {
+    /// None: the clock moves only in the steps the test takes.
+    public var minimumResolution: Duration { .zero }
+
+    /// Waits until the test advances the clock to `deadline`, or the task is cancelled.
+    public func sleep(until deadline: Instant, tolerance: Duration?) async throws {
         let id = state.withLock { state in
             state.lastID += 1
             return state.lastID
@@ -71,7 +81,7 @@ final class ManualClock: Clock, Sendable {
     }
 
     /// Moves the clock on by `duration`, waking every sleeper whose deadline that passes.
-    func advance(by duration: Duration) {
+    public func advance(by duration: Duration) {
         let woken = state.withLock { state in
             state.now = state.now.advanced(by: duration)
             let now = state.now
@@ -82,7 +92,7 @@ final class ManualClock: Clock, Sendable {
     }
 
     /// Waits until something is sleeping on the clock.
-    func sleeperArrives() async {
+    public func sleeperArrives() async {
         await withCheckedContinuation { continuation in
             let someone = state.withLock { state in
                 if !state.sleepers.isEmpty { return true }

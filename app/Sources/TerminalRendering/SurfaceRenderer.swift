@@ -82,6 +82,26 @@ public final class SurfaceRenderer {
         setNeedsDraw()
     }
 
+    /// The grid of whole cells that fits in `size` points, at least one row and column.
+    public func gridSize(fitting size: CGSize) -> GridSize {
+        let font = frameRenderer.font
+        let scale = frameRenderer.scale
+        return GridSize(
+            rows: max(1, Int(size.height * scale) / font.cellHeight),
+            columns: max(1, Int(size.width * scale) / font.cellWidth))
+    }
+
+    /// Where the cell at `row` and `column` is drawn, in points from the top left of the
+    /// layer when the content isn't scrolled.
+    public func frame(ofRow row: Int, column: Int) -> CGRect {
+        let font = frameRenderer.font
+        let scale = frameRenderer.scale
+        let width = Double(font.cellWidth) / scale
+        let height = Double(font.cellHeight) / scale
+        return CGRect(
+            x: Double(column) * width, y: Double(row) * height, width: width, height: height)
+    }
+
     /// Whether the display link is paused because there's nothing new to draw.
     var isIdle: Bool { displayLink.isPaused }
 
