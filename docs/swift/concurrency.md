@@ -94,7 +94,8 @@ Daemon events arrive as `AsyncStream`/`AsyncThrowingStream`. Choose the bufferin
 deliberately and document it:
 | Stream | Policy |
 |---|---|
-| Screen updates for rendering | `.bufferingNewest(1)`: the renderer wants the latest state, not a backlog |
+| Daemon events (`DaemonEvents`) | Merged per pane while they wait: a pane's screen updates into one with the latest of every changed row, its title changes into the latest. Bounded by the panes attached, never a backlog |
+| Screen snapshots for rendering | `.bufferingNewest(1)`: the renderer wants the latest state, not a backlog |
 | Session/pane lifecycle events | `.unbounded` is acceptable only if events are small and rare; otherwise bounded with explicit handling |
 | Command replies | One continuation per request, resumed exactly once |
 

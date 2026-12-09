@@ -35,6 +35,21 @@ let package = Package(
             dependencies: [.product(name: "SwiftProtobuf", package: "swift-protobuf")],
             swiftSettings: engineSettings
         ),
+        .testTarget(
+            name: "ShojiProtocolTests",
+            dependencies: ["ShojiProtocol"],
+            swiftSettings: engineSettings
+        ),
+        .target(
+            name: "ShojiClient",
+            dependencies: ["ShojiProtocol"],
+            swiftSettings: engineSettings
+        ),
+        .testTarget(
+            name: "ShojiClientTests",
+            dependencies: ["ShojiClient"],
+            swiftSettings: engineSettings
+        ),
         .executableTarget(
             name: "ShojiApp",
             dependencies: ["WorkspaceUI"],

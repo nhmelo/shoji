@@ -35,11 +35,12 @@ Treat every change to it as an API change.
 
 - **The socket.** Each [channel](glossary.md#system) has one daemon per user, listening
   on `shojid.sock` in its state directory, `~/Library/Application Support/shoji/<channel>/`.
-  `DaemonPaths` in `shoji-protocol` is the one definition of these places for Rust; the
-  Swift client must name the same ones.
+  `DaemonPaths` in `shoji-protocol` is the one definition of these places for Rust;
+  `DaemonEndpoint` in `ShojiClient` is its Swift twin, and the two change together.
 - **Started on demand.** A client that gets no answer (no socket, or one a stopped daemon
   left behind) starts `shojid --channel <channel>` and retries the socket for up to five
-  seconds. The CLI starts the `shojid` beside its own executable, following symlinks: in
+  seconds. The app starts its bundle's `Contents/Helpers/shojid`, on the bundle's channel.
+  The CLI starts the `shojid` beside its own executable, following symlinks: in
   the bundle, both are in `Contents/Helpers/`. The daemon goes in a process group of its
   own with no terminal descriptors, so it outlives the terminal, and Ctrl-C there never
   reaches it.

@@ -13,14 +13,18 @@ A module is created in the change that gives it real code, never as an empty pla
 | Module | Status | Owns | May import |
 |---|---|---|---|
 | `ShojiProtocol` | exists | Wire types (generated from the protocol schema by `cargo xtask codegen`), framing | SwiftProtobuf |
-| `ShojiClient` | planned | Socket connection, request/reply, event streams, reconnection | `ShojiProtocol` |
-| `WorkspaceModel` | planned | The app's mirror of daemon state (`WorkspaceStore`), intents, focus and layout logic | `ShojiClient` |
+| `ShojiClient` | exists | The connection to the daemon (`DaemonClient`): finding and starting it, the handshake, request/reply, events, reconnection | `ShojiProtocol`, Network, Synchronization |
+| `WorkspaceModel` | planned | The app's mirror of daemon state (`WorkspaceStore`), intents, focus and layout logic; converts wire types to the app's own | `ShojiClient`, `ShojiProtocol` |
 | `TerminalRendering` | exists | `ScreenSnapshot` (what to draw), the Metal renderer, glyph atlas and frame building; the shaders in `Shaders/` | Metal, QuartzCore, Core Text, Core Graphics, `os` (signposts) |
 | `WorkspaceUI` | exists | AppKit windows, splits, pane views, input, menus; SwiftUI settings | All of the above, AppKit, SwiftUI |
 | `ShojiApp` (executable) | exists | App lifecycle, wiring dependencies together | `WorkspaceUI` |
 
 **Dependency direction is one-way.** Only `WorkspaceUI` and the app import AppKit.
 `WorkspaceModel` has no UI imports, so its logic is testable headlessly.
+
+`ShojiClient` hides the connection but not the messages: requests, replies and events
+stay `Wire…` types, and `WorkspaceModel` converts them to the app's types, once. Screen
+rows in particular go from the wire straight into snapshots, without a copy in between.
 
 `ScreenSnapshot` is defined in `TerminalRendering`, the module that consumes it, and uses
 only plain value types (no Metal or Core Text types), so whatever builds snapshots from

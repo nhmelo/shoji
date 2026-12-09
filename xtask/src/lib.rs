@@ -36,6 +36,10 @@ use toolchain::{CargoTool, SANITIZER_TOOLCHAIN, Toolchain};
 /// `slow-timeout` in `.config/nextest.toml`.
 const SWIFT_TEST_LIMIT: Duration = Duration::from_mins(5);
 
+/// The environment variable that gives the Swift tests the `shojid` to run, so the
+/// client's tests talk to a real daemon.
+const DAEMON_ENV: &str = "SHOJI_DAEMON_EXECUTABLE";
+
 /// What to build: which installation the build belongs to, and how to optimize it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BuildOptions {
@@ -311,6 +315,7 @@ impl Workspace {
             .run()?;
 
         let shader_library = shaders::compile(toolchain, &self.root)?;
+        let (daemon, _) = self.build_rust_helpers(Profile::Debug)?;
         output::step("Testing Swift");
         // Building first keeps a slow cold build out of the tests' time limit.
         toolchain
@@ -323,6 +328,7 @@ impl Workspace {
             .args(["test", "--skip-build"])
             .args(swift_package_args(&self.root, Profile::Debug))
             .env(shaders::LIBRARY_ENV, shader_library)
+            .env(DAEMON_ENV, daemon)
             .run_within(SWIFT_TEST_LIMIT)
     }
 

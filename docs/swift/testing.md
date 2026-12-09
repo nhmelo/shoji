@@ -61,6 +61,11 @@ This is the boundary we fake. See [../principles/testing.md](../principles/testi
 produces and verifies. If either side changes encoding, a contract test fails. See
 [../architecture/ipc-protocol.md](../architecture/ipc-protocol.md#6-test-the-contract-on-both-sides).
 
+`ShojiClient`'s tests go further and talk to a real `shojid`: the one in
+`SHOJI_DAEMON_EXECUTABLE`, which `cargo xtask test` builds, started by the client itself in
+a temporary directory under `/tmp` (the socket's path must stay short). The wait before
+reconnecting runs on a `ManualClock` the test advances.
+
 ### 7. Render tests compare images with tolerance
 Renderer tests draw a known `ScreenSnapshot` to an offscreen texture and compare it
 against a reference image with a small per-pixel tolerance. Reference images live next
