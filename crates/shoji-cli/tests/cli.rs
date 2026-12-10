@@ -313,6 +313,23 @@ fn json_results_are_the_protocol_messages() {
 }
 
 #[test]
+fn debug_stats_count_every_pane_and_the_client_asking() {
+    let home = Home::new();
+    home.ok(&["new-session", "--", "/bin/cat"]);
+    home.ok(&["send", "1", "hi"]);
+    let json = home.ok(&["--json", "debug", "stats"]);
+    let stats: serde_json::Value = serde_json::from_str(&json).expect("JSON");
+    assert_eq!(stats["panes"][0]["paneId"], "1", "{json}");
+    assert_eq!(stats["panes"][0]["inputBytes"], "2", "{json}");
+    assert_eq!(stats["clients"][0]["clientName"], "shoji", "{json}");
+    let table = home.ok(&["debug", "stats"]);
+    assert!(
+        table.starts_with("PANE ") && table.contains("\nCLIENT "),
+        "{table}"
+    );
+}
+
+#[test]
 fn help_describes_every_command() {
     let home = Home::new();
     insta::assert_snapshot!("help", home.ok(&["--help"]));
@@ -324,8 +341,15 @@ fn help_describes_every_command() {
         "resize-pane",
         "send",
         "capture",
+        "debug",
+        "debug stats",
     ] {
-        insta::assert_snapshot!(format!("help_{command}"), home.ok(&[command, "--help"]));
+        let mut args: Vec<&str> = command.split(' ').collect();
+        args.push("--help");
+        insta::assert_snapshot!(
+            format!("help_{}", command.replace(' ', "_")),
+            home.ok(&args)
+        );
     }
     assert!(home.daemon().is_none(), "help needs no daemon");
 }

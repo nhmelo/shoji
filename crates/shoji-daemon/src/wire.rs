@@ -6,6 +6,8 @@
 //! fail.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use prost::Message as _;
 use shoji_protocol::{self as wire, MAX_FRAME_BYTES};
@@ -15,7 +17,8 @@ use shoji_vt::{
 };
 
 use crate::sessions::{CreateError, LookupError, PaneInfo, SessionInfo};
-use crate::{ExitStatus, PaneError, PaneId, PaneStatus, SpawnError};
+use crate::stats::ClientStats;
+use crate::{ExitStatus, LatencySummary, Pane, PaneError, PaneId, PaneStatus, SpawnError};
 
 /// The largest number of rows or columns a pane can have, which bounds what a client
 /// can make the daemon allocate. A full screen of this size is a few megabytes at most.
@@ -271,6 +274,35 @@ fn wire_pane(pane: PaneInfo) -> wire::Pane {
             PaneStatus::Exited(status) => Some(wire_exit_status(status)),
             PaneStatus::Running | PaneStatus::Failed => None,
         },
+    }
+}
+
+pub(crate) fn wire_pane_stats(pane: &Pane) -> wire::PaneStats {
+    let stats = pane.stats();
+    wire::PaneStats {
+        pane_id: pane.id().0,
+        output_bytes: stats.output_bytes,
+        input_bytes: stats.input_bytes,
+        input_latency: Some(wire_latency(stats.input_latency)),
+    }
+}
+
+pub(crate) fn wire_client_stats(client: &ClientStats) -> wire::ClientStats {
+    wire::ClientStats {
+        connection: client.connection,
+        client_name: client.name.get().cloned().unwrap_or_default(),
+        screen_updates: client.screen_updates.load(Ordering::Relaxed),
+        output_latency: Some(wire_latency(client.output_latency.summary())),
+    }
+}
+
+fn wire_latency(latency: LatencySummary) -> wire::Latency {
+    let nanos = |duration: Duration| u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX);
+    wire::Latency {
+        count: latency.count,
+        p50_nanos: nanos(latency.p50),
+        p99_nanos: nanos(latency.p99),
+        max_nanos: nanos(latency.max),
     }
 }
 

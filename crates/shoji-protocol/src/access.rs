@@ -8,7 +8,7 @@ use crate::request::Body;
 /// scopes, such as a read-only agent, can be enforced without a protocol change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Access {
-    /// Reads sessions or pane contents, changing nothing.
+    /// Reads sessions, pane contents or the daemon's counters, changing nothing.
     Read,
     /// Sends input to a pane's program.
     Input,
@@ -25,7 +25,8 @@ impl Body {
             | Self::Attach(_)
             | Self::Detach(_)
             | Self::CapturePane(_)
-            | Self::FetchRows(_) => Access::Read,
+            | Self::FetchRows(_)
+            | Self::GetStats(_) => Access::Read,
             Self::SendInput(_) => Access::Input,
             Self::CreateSession(_)
             | Self::KillSession(_)

@@ -22,14 +22,16 @@ mod private_dir;
 mod pty;
 mod sessions;
 mod socket;
+mod stats;
 mod wire;
 
 pub use daemon::{BindError, Daemon};
 pub use lock::{DaemonLock, LockError};
 pub use log::{LogError, LogGuard, init_logging};
 pub use pane::{
-    Pane, PaneError, PaneId, PaneSpec, PaneStatus, PaneSummary, ScreenUpdate, ScreenVersion,
-    SpawnError,
+    Pane, PaneError, PaneId, PaneSpec, PaneStats, PaneStatus, PaneSummary, ScreenUpdate,
+    ScreenVersion, SpawnError,
 };
 pub use pty::{ExitStatus, mark_inherited_fds_cloexec};
 pub use socket::{PeerError, verify_peer};
+pub use stats::LatencySummary;

@@ -11,13 +11,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use shoji_protocol::{
-    Attach, CapturePane, CapturedText, ClientHello, ClientMessage, CreateSession, Cursor,
-    CursorPosition, CursorShape, DaemonHello, DaemonMessage, Detach, Done, Error, ErrorCode, Event,
-    ExitStatus, FetchRows, FrameReader, GridSize, KeyAction, KeyEvent, KillPane, KillSession,
-    ListSessions, Modifiers, PROTOCOL_VERSION, Pane, PaneExited, PaneSpec, Reply, Request,
-    ResizePane, Row, Rows, ScreenRow, ScreenUpdate, SendInput, Session, SessionList, Style,
-    StyleRun, TitleChanged, Underline, client_message, daemon_message, event, exit_status, reply,
-    request, send_input, write_frame,
+    Attach, CapturePane, CapturedText, ClientHello, ClientMessage, ClientStats, CreateSession,
+    Cursor, CursorPosition, CursorShape, DaemonHello, DaemonMessage, Detach, Done, Error,
+    ErrorCode, Event, ExitStatus, FetchRows, FrameReader, GetStats, GridSize, KeyAction, KeyEvent,
+    KillPane, KillSession, Latency, ListSessions, Modifiers, PROTOCOL_VERSION, Pane, PaneExited,
+    PaneSpec, PaneStats, Reply, Request, ResizePane, Row, Rows, ScreenRow, ScreenUpdate, SendInput,
+    Session, SessionList, Stats, Style, StyleRun, TitleChanged, Underline, client_message,
+    daemon_message, event, exit_status, reply, request, send_input, write_frame,
 };
 
 /// A sample message, from one side or the other.
@@ -317,6 +317,7 @@ fn pane_samples() -> Vec<(&'static str, Sample)> {
                 }),
             ),
         ),
+        ("request-get-stats", request(13, B::GetStats(GetStats {}))),
     ]
 }
 
@@ -386,6 +387,36 @@ fn reply_samples() -> Vec<(&'static str, Sample)> {
                     history_generation: 2,
                     first_row: 1_000,
                     rows: vec![row()],
+                }),
+            ),
+        ),
+        (
+            "reply-stats",
+            reply(
+                13,
+                R::Stats(Stats {
+                    panes: vec![PaneStats {
+                        pane_id: 7,
+                        output_bytes: 1_048_576,
+                        input_bytes: 312,
+                        input_latency: Some(Latency {
+                            count: 40,
+                            p50_nanos: 18_000,
+                            p99_nanos: 52_000,
+                            max_nanos: 61_250,
+                        }),
+                    }],
+                    clients: vec![ClientStats {
+                        connection: 3,
+                        client_name: "shoji-app".into(),
+                        screen_updates: 950,
+                        output_latency: Some(Latency {
+                            count: 950,
+                            p50_nanos: 96_000,
+                            p99_nanos: 288_000,
+                            max_nanos: 1_210_000,
+                        }),
+                    }],
                 }),
             ),
         ),

@@ -83,7 +83,7 @@ pub struct Request {
     /// Chosen by the client; unique among the client's requests still awaiting a reply.
     #[prost(uint64, tag = "1")]
     pub id: u64,
-    #[prost(oneof = "request::Body", tags = "2, 3, 4, 5, 6, 7, 8, 9, 10, 11")]
+    #[prost(oneof = "request::Body", tags = "2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12")]
     pub body: ::core::option::Option<request::Body>,
 }
 /// Nested message and enum types in `Request`.
@@ -110,6 +110,8 @@ pub mod request {
         CapturePane(super::CapturePane),
         #[prost(message, tag = "11")]
         FetchRows(super::FetchRows),
+        #[prost(message, tag = "12")]
+        GetStats(super::GetStats),
     }
 }
 /// The daemon's answer to one request.
@@ -118,7 +120,7 @@ pub struct Reply {
     /// The `id` of the request this answers.
     #[prost(uint64, tag = "1")]
     pub request_id: u64,
-    #[prost(oneof = "reply::Result", tags = "2, 3, 4, 5, 6, 7")]
+    #[prost(oneof = "reply::Result", tags = "2, 3, 4, 5, 6, 7, 8")]
     pub result: ::core::option::Option<reply::Result>,
 }
 /// Nested message and enum types in `Reply`.
@@ -139,6 +141,8 @@ pub mod reply {
         CapturedText(super::CapturedText),
         #[prost(message, tag = "7")]
         Rows(super::Rows),
+        #[prost(message, tag = "8")]
+        Stats(super::Stats),
     }
 }
 /// Success, with nothing to return.
@@ -427,6 +431,64 @@ pub struct Rows {
     pub first_row: u64,
     #[prost(message, repeated, tag = "3")]
     pub rows: ::prost::alloc::vec::Vec<Row>,
+}
+/// Reads the daemon's counters, for diagnosing performance. Answered with `Stats`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GetStats {}
+/// The daemon's counters now. A pane's count from when it started, a client's from when
+/// it connected.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct Stats {
+    /// Every pane, by id, including those whose program has exited.
+    #[prost(message, repeated, tag = "1")]
+    pub panes: ::prost::alloc::vec::Vec<PaneStats>,
+    /// Every connected client, in the order they connected, including the one asking.
+    #[prost(message, repeated, tag = "2")]
+    pub clients: ::prost::alloc::vec::Vec<ClientStats>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PaneStats {
+    #[prost(uint64, tag = "1")]
+    pub pane_id: u64,
+    /// Bytes read from the program and fed to the pane's terminal.
+    #[prost(uint64, tag = "2")]
+    pub output_bytes: u64,
+    /// Bytes written to the program: its input, and the terminal's answers to its queries.
+    #[prost(uint64, tag = "3")]
+    pub input_bytes: u64,
+    /// From input reaching the pane to its last byte being written to the program.
+    #[prost(message, optional, tag = "4")]
+    pub input_latency: ::core::option::Option<Latency>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ClientStats {
+    /// The connection's number, as the daemon's log shows it.
+    #[prost(uint64, tag = "1")]
+    pub connection: u64,
+    /// The name the client gave in its hello; empty until it has said hello.
+    #[prost(string, tag = "2")]
+    pub client_name: ::prost::alloc::string::String,
+    /// Screen updates sent to the client. Each brings one pane's screen up to date,
+    /// however much output came in since the last.
+    #[prost(uint64, tag = "3")]
+    pub screen_updates: u64,
+    /// From reading a pane's output to writing the update that shows it to the client's
+    /// socket. It grows when the client reads slowly.
+    #[prost(message, optional, tag = "4")]
+    pub output_latency: ::core::option::Option<Latency>,
+}
+/// How long something took, over every time it happened. Percentiles are rounded up by
+/// at most an eighth; the maximum is exact. All zero when it never happened.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Latency {
+    #[prost(uint64, tag = "1")]
+    pub count: u64,
+    #[prost(uint64, tag = "2")]
+    pub p50_nanos: u64,
+    #[prost(uint64, tag = "3")]
+    pub p99_nanos: u64,
+    #[prost(uint64, tag = "4")]
+    pub max_nanos: u64,
 }
 /// The latest state of a pane's screen. Updates are coalesced: a client that falls
 /// behind gets the current contents of every row that changed, never a backlog.
@@ -1265,6 +1327,159 @@ impl<'de> serde::Deserialize<'de> for ClientMessage {
             }
         }
         deserializer.deserialize_struct("shoji.v1.ClientMessage", FIELDS, GeneratedVisitor)
+    }
+}
+impl serde::Serialize for ClientStats {
+    #[allow(deprecated)]
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeStruct;
+        let mut len = 0;
+        if self.connection != 0 {
+            len += 1;
+        }
+        if !self.client_name.is_empty() {
+            len += 1;
+        }
+        if self.screen_updates != 0 {
+            len += 1;
+        }
+        if self.output_latency.is_some() {
+            len += 1;
+        }
+        let mut struct_ser = serializer.serialize_struct("shoji.v1.ClientStats", len)?;
+        if self.connection != 0 {
+            #[allow(clippy::needless_borrow)]
+            #[allow(clippy::needless_borrows_for_generic_args)]
+            struct_ser.serialize_field("connection", ToString::to_string(&self.connection).as_str())?;
+        }
+        if !self.client_name.is_empty() {
+            struct_ser.serialize_field("clientName", &self.client_name)?;
+        }
+        if self.screen_updates != 0 {
+            #[allow(clippy::needless_borrow)]
+            #[allow(clippy::needless_borrows_for_generic_args)]
+            struct_ser.serialize_field("screenUpdates", ToString::to_string(&self.screen_updates).as_str())?;
+        }
+        if let Some(v) = self.output_latency.as_ref() {
+            struct_ser.serialize_field("outputLatency", v)?;
+        }
+        struct_ser.end()
+    }
+}
+impl<'de> serde::Deserialize<'de> for ClientStats {
+    #[allow(deprecated)]
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        const FIELDS: &[&str] = &[
+            "connection",
+            "client_name",
+            "clientName",
+            "screen_updates",
+            "screenUpdates",
+            "output_latency",
+            "outputLatency",
+        ];
+
+        #[allow(clippy::enum_variant_names)]
+        enum GeneratedField {
+            Connection,
+            ClientName,
+            ScreenUpdates,
+            OutputLatency,
+        }
+        impl<'de> serde::Deserialize<'de> for GeneratedField {
+            fn deserialize<D>(deserializer: D) -> std::result::Result<GeneratedField, D::Error>
+            where
+                D: serde::Deserializer<'de>,
+            {
+                struct GeneratedVisitor;
+
+                impl serde::de::Visitor<'_> for GeneratedVisitor {
+                    type Value = GeneratedField;
+
+                    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                        write!(formatter, "expected one of: {:?}", &FIELDS)
+                    }
+
+                    #[allow(unused_variables)]
+                    fn visit_str<E>(self, value: &str) -> std::result::Result<GeneratedField, E>
+                    where
+                        E: serde::de::Error,
+                    {
+                        match value {
+                            "connection" => Ok(GeneratedField::Connection),
+                            "clientName" | "client_name" => Ok(GeneratedField::ClientName),
+                            "screenUpdates" | "screen_updates" => Ok(GeneratedField::ScreenUpdates),
+                            "outputLatency" | "output_latency" => Ok(GeneratedField::OutputLatency),
+                            _ => Err(serde::de::Error::unknown_field(value, FIELDS)),
+                        }
+                    }
+                }
+                deserializer.deserialize_identifier(GeneratedVisitor)
+            }
+        }
+        struct GeneratedVisitor;
+        impl<'de> serde::de::Visitor<'de> for GeneratedVisitor {
+            type Value = ClientStats;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("struct shoji.v1.ClientStats")
+            }
+
+            fn visit_map<V>(self, mut map_: V) -> std::result::Result<ClientStats, V::Error>
+                where
+                    V: serde::de::MapAccess<'de>,
+            {
+                let mut connection__ = None;
+                let mut client_name__ = None;
+                let mut screen_updates__ = None;
+                let mut output_latency__ = None;
+                while let Some(k) = map_.next_key()? {
+                    match k {
+                        GeneratedField::Connection => {
+                            if connection__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("connection"));
+                            }
+                            connection__ = 
+                                Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
+                            ;
+                        }
+                        GeneratedField::ClientName => {
+                            if client_name__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("clientName"));
+                            }
+                            client_name__ = Some(map_.next_value()?);
+                        }
+                        GeneratedField::ScreenUpdates => {
+                            if screen_updates__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("screenUpdates"));
+                            }
+                            screen_updates__ = 
+                                Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
+                            ;
+                        }
+                        GeneratedField::OutputLatency => {
+                            if output_latency__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("outputLatency"));
+                            }
+                            output_latency__ = map_.next_value()?;
+                        }
+                    }
+                }
+                Ok(ClientStats {
+                    connection: connection__.unwrap_or_default(),
+                    client_name: client_name__.unwrap_or_default(),
+                    screen_updates: screen_updates__.unwrap_or_default(),
+                    output_latency: output_latency__,
+                })
+            }
+        }
+        deserializer.deserialize_struct("shoji.v1.ClientStats", FIELDS, GeneratedVisitor)
     }
 }
 impl serde::Serialize for CreateSession {
@@ -2758,6 +2973,77 @@ impl<'de> serde::Deserialize<'de> for FetchRows {
         deserializer.deserialize_struct("shoji.v1.FetchRows", FIELDS, GeneratedVisitor)
     }
 }
+impl serde::Serialize for GetStats {
+    #[allow(deprecated)]
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeStruct;
+        let len = 0;
+        let struct_ser = serializer.serialize_struct("shoji.v1.GetStats", len)?;
+        struct_ser.end()
+    }
+}
+impl<'de> serde::Deserialize<'de> for GetStats {
+    #[allow(deprecated)]
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        const FIELDS: &[&str] = &[
+        ];
+
+        #[allow(clippy::enum_variant_names)]
+        enum GeneratedField {
+        }
+        impl<'de> serde::Deserialize<'de> for GeneratedField {
+            fn deserialize<D>(deserializer: D) -> std::result::Result<GeneratedField, D::Error>
+            where
+                D: serde::Deserializer<'de>,
+            {
+                struct GeneratedVisitor;
+
+                impl serde::de::Visitor<'_> for GeneratedVisitor {
+                    type Value = GeneratedField;
+
+                    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                        write!(formatter, "expected one of: {:?}", &FIELDS)
+                    }
+
+                    #[allow(unused_variables)]
+                    fn visit_str<E>(self, value: &str) -> std::result::Result<GeneratedField, E>
+                    where
+                        E: serde::de::Error,
+                    {
+                            Err(serde::de::Error::unknown_field(value, FIELDS))
+                    }
+                }
+                deserializer.deserialize_identifier(GeneratedVisitor)
+            }
+        }
+        struct GeneratedVisitor;
+        impl<'de> serde::de::Visitor<'de> for GeneratedVisitor {
+            type Value = GetStats;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("struct shoji.v1.GetStats")
+            }
+
+            fn visit_map<V>(self, mut map_: V) -> std::result::Result<GetStats, V::Error>
+                where
+                    V: serde::de::MapAccess<'de>,
+            {
+                while map_.next_key::<GeneratedField>()?.is_some() {
+                    let _ = map_.next_value::<serde::de::IgnoredAny>()?;
+                }
+                Ok(GetStats {
+                })
+            }
+        }
+        deserializer.deserialize_struct("shoji.v1.GetStats", FIELDS, GeneratedVisitor)
+    }
+}
 impl serde::Serialize for GridSize {
     #[allow(deprecated)]
     fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
@@ -3330,6 +3616,167 @@ impl<'de> serde::Deserialize<'de> for KillSession {
             }
         }
         deserializer.deserialize_struct("shoji.v1.KillSession", FIELDS, GeneratedVisitor)
+    }
+}
+impl serde::Serialize for Latency {
+    #[allow(deprecated)]
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeStruct;
+        let mut len = 0;
+        if self.count != 0 {
+            len += 1;
+        }
+        if self.p50_nanos != 0 {
+            len += 1;
+        }
+        if self.p99_nanos != 0 {
+            len += 1;
+        }
+        if self.max_nanos != 0 {
+            len += 1;
+        }
+        let mut struct_ser = serializer.serialize_struct("shoji.v1.Latency", len)?;
+        if self.count != 0 {
+            #[allow(clippy::needless_borrow)]
+            #[allow(clippy::needless_borrows_for_generic_args)]
+            struct_ser.serialize_field("count", ToString::to_string(&self.count).as_str())?;
+        }
+        if self.p50_nanos != 0 {
+            #[allow(clippy::needless_borrow)]
+            #[allow(clippy::needless_borrows_for_generic_args)]
+            struct_ser.serialize_field("p50Nanos", ToString::to_string(&self.p50_nanos).as_str())?;
+        }
+        if self.p99_nanos != 0 {
+            #[allow(clippy::needless_borrow)]
+            #[allow(clippy::needless_borrows_for_generic_args)]
+            struct_ser.serialize_field("p99Nanos", ToString::to_string(&self.p99_nanos).as_str())?;
+        }
+        if self.max_nanos != 0 {
+            #[allow(clippy::needless_borrow)]
+            #[allow(clippy::needless_borrows_for_generic_args)]
+            struct_ser.serialize_field("maxNanos", ToString::to_string(&self.max_nanos).as_str())?;
+        }
+        struct_ser.end()
+    }
+}
+impl<'de> serde::Deserialize<'de> for Latency {
+    #[allow(deprecated)]
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        const FIELDS: &[&str] = &[
+            "count",
+            "p50_nanos",
+            "p50Nanos",
+            "p99_nanos",
+            "p99Nanos",
+            "max_nanos",
+            "maxNanos",
+        ];
+
+        #[allow(clippy::enum_variant_names)]
+        enum GeneratedField {
+            Count,
+            P50Nanos,
+            P99Nanos,
+            MaxNanos,
+        }
+        impl<'de> serde::Deserialize<'de> for GeneratedField {
+            fn deserialize<D>(deserializer: D) -> std::result::Result<GeneratedField, D::Error>
+            where
+                D: serde::Deserializer<'de>,
+            {
+                struct GeneratedVisitor;
+
+                impl serde::de::Visitor<'_> for GeneratedVisitor {
+                    type Value = GeneratedField;
+
+                    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                        write!(formatter, "expected one of: {:?}", &FIELDS)
+                    }
+
+                    #[allow(unused_variables)]
+                    fn visit_str<E>(self, value: &str) -> std::result::Result<GeneratedField, E>
+                    where
+                        E: serde::de::Error,
+                    {
+                        match value {
+                            "count" => Ok(GeneratedField::Count),
+                            "p50Nanos" | "p50_nanos" => Ok(GeneratedField::P50Nanos),
+                            "p99Nanos" | "p99_nanos" => Ok(GeneratedField::P99Nanos),
+                            "maxNanos" | "max_nanos" => Ok(GeneratedField::MaxNanos),
+                            _ => Err(serde::de::Error::unknown_field(value, FIELDS)),
+                        }
+                    }
+                }
+                deserializer.deserialize_identifier(GeneratedVisitor)
+            }
+        }
+        struct GeneratedVisitor;
+        impl<'de> serde::de::Visitor<'de> for GeneratedVisitor {
+            type Value = Latency;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("struct shoji.v1.Latency")
+            }
+
+            fn visit_map<V>(self, mut map_: V) -> std::result::Result<Latency, V::Error>
+                where
+                    V: serde::de::MapAccess<'de>,
+            {
+                let mut count__ = None;
+                let mut p50_nanos__ = None;
+                let mut p99_nanos__ = None;
+                let mut max_nanos__ = None;
+                while let Some(k) = map_.next_key()? {
+                    match k {
+                        GeneratedField::Count => {
+                            if count__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("count"));
+                            }
+                            count__ = 
+                                Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
+                            ;
+                        }
+                        GeneratedField::P50Nanos => {
+                            if p50_nanos__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("p50Nanos"));
+                            }
+                            p50_nanos__ = 
+                                Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
+                            ;
+                        }
+                        GeneratedField::P99Nanos => {
+                            if p99_nanos__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("p99Nanos"));
+                            }
+                            p99_nanos__ = 
+                                Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
+                            ;
+                        }
+                        GeneratedField::MaxNanos => {
+                            if max_nanos__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("maxNanos"));
+                            }
+                            max_nanos__ = 
+                                Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
+                            ;
+                        }
+                    }
+                }
+                Ok(Latency {
+                    count: count__.unwrap_or_default(),
+                    p50_nanos: p50_nanos__.unwrap_or_default(),
+                    p99_nanos: p99_nanos__.unwrap_or_default(),
+                    max_nanos: max_nanos__.unwrap_or_default(),
+                })
+            }
+        }
+        deserializer.deserialize_struct("shoji.v1.Latency", FIELDS, GeneratedVisitor)
     }
 }
 impl serde::Serialize for ListSessions {
@@ -3987,6 +4434,164 @@ impl<'de> serde::Deserialize<'de> for PaneSpec {
         deserializer.deserialize_struct("shoji.v1.PaneSpec", FIELDS, GeneratedVisitor)
     }
 }
+impl serde::Serialize for PaneStats {
+    #[allow(deprecated)]
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeStruct;
+        let mut len = 0;
+        if self.pane_id != 0 {
+            len += 1;
+        }
+        if self.output_bytes != 0 {
+            len += 1;
+        }
+        if self.input_bytes != 0 {
+            len += 1;
+        }
+        if self.input_latency.is_some() {
+            len += 1;
+        }
+        let mut struct_ser = serializer.serialize_struct("shoji.v1.PaneStats", len)?;
+        if self.pane_id != 0 {
+            #[allow(clippy::needless_borrow)]
+            #[allow(clippy::needless_borrows_for_generic_args)]
+            struct_ser.serialize_field("paneId", ToString::to_string(&self.pane_id).as_str())?;
+        }
+        if self.output_bytes != 0 {
+            #[allow(clippy::needless_borrow)]
+            #[allow(clippy::needless_borrows_for_generic_args)]
+            struct_ser.serialize_field("outputBytes", ToString::to_string(&self.output_bytes).as_str())?;
+        }
+        if self.input_bytes != 0 {
+            #[allow(clippy::needless_borrow)]
+            #[allow(clippy::needless_borrows_for_generic_args)]
+            struct_ser.serialize_field("inputBytes", ToString::to_string(&self.input_bytes).as_str())?;
+        }
+        if let Some(v) = self.input_latency.as_ref() {
+            struct_ser.serialize_field("inputLatency", v)?;
+        }
+        struct_ser.end()
+    }
+}
+impl<'de> serde::Deserialize<'de> for PaneStats {
+    #[allow(deprecated)]
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        const FIELDS: &[&str] = &[
+            "pane_id",
+            "paneId",
+            "output_bytes",
+            "outputBytes",
+            "input_bytes",
+            "inputBytes",
+            "input_latency",
+            "inputLatency",
+        ];
+
+        #[allow(clippy::enum_variant_names)]
+        enum GeneratedField {
+            PaneId,
+            OutputBytes,
+            InputBytes,
+            InputLatency,
+        }
+        impl<'de> serde::Deserialize<'de> for GeneratedField {
+            fn deserialize<D>(deserializer: D) -> std::result::Result<GeneratedField, D::Error>
+            where
+                D: serde::Deserializer<'de>,
+            {
+                struct GeneratedVisitor;
+
+                impl serde::de::Visitor<'_> for GeneratedVisitor {
+                    type Value = GeneratedField;
+
+                    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                        write!(formatter, "expected one of: {:?}", &FIELDS)
+                    }
+
+                    #[allow(unused_variables)]
+                    fn visit_str<E>(self, value: &str) -> std::result::Result<GeneratedField, E>
+                    where
+                        E: serde::de::Error,
+                    {
+                        match value {
+                            "paneId" | "pane_id" => Ok(GeneratedField::PaneId),
+                            "outputBytes" | "output_bytes" => Ok(GeneratedField::OutputBytes),
+                            "inputBytes" | "input_bytes" => Ok(GeneratedField::InputBytes),
+                            "inputLatency" | "input_latency" => Ok(GeneratedField::InputLatency),
+                            _ => Err(serde::de::Error::unknown_field(value, FIELDS)),
+                        }
+                    }
+                }
+                deserializer.deserialize_identifier(GeneratedVisitor)
+            }
+        }
+        struct GeneratedVisitor;
+        impl<'de> serde::de::Visitor<'de> for GeneratedVisitor {
+            type Value = PaneStats;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("struct shoji.v1.PaneStats")
+            }
+
+            fn visit_map<V>(self, mut map_: V) -> std::result::Result<PaneStats, V::Error>
+                where
+                    V: serde::de::MapAccess<'de>,
+            {
+                let mut pane_id__ = None;
+                let mut output_bytes__ = None;
+                let mut input_bytes__ = None;
+                let mut input_latency__ = None;
+                while let Some(k) = map_.next_key()? {
+                    match k {
+                        GeneratedField::PaneId => {
+                            if pane_id__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("paneId"));
+                            }
+                            pane_id__ = 
+                                Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
+                            ;
+                        }
+                        GeneratedField::OutputBytes => {
+                            if output_bytes__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("outputBytes"));
+                            }
+                            output_bytes__ = 
+                                Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
+                            ;
+                        }
+                        GeneratedField::InputBytes => {
+                            if input_bytes__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("inputBytes"));
+                            }
+                            input_bytes__ = 
+                                Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
+                            ;
+                        }
+                        GeneratedField::InputLatency => {
+                            if input_latency__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("inputLatency"));
+                            }
+                            input_latency__ = map_.next_value()?;
+                        }
+                    }
+                }
+                Ok(PaneStats {
+                    pane_id: pane_id__.unwrap_or_default(),
+                    output_bytes: output_bytes__.unwrap_or_default(),
+                    input_bytes: input_bytes__.unwrap_or_default(),
+                    input_latency: input_latency__,
+                })
+            }
+        }
+        deserializer.deserialize_struct("shoji.v1.PaneStats", FIELDS, GeneratedVisitor)
+    }
+}
 impl serde::Serialize for ProtocolVersion {
     #[allow(deprecated)]
     fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
@@ -4139,6 +4744,9 @@ impl serde::Serialize for Reply {
                 reply::Result::Rows(v) => {
                     struct_ser.serialize_field("rows", v)?;
                 }
+                reply::Result::Stats(v) => {
+                    struct_ser.serialize_field("stats", v)?;
+                }
             }
         }
         struct_ser.end()
@@ -4160,6 +4768,7 @@ impl<'de> serde::Deserialize<'de> for Reply {
             "captured_text",
             "capturedText",
             "rows",
+            "stats",
         ];
 
         #[allow(clippy::enum_variant_names)]
@@ -4171,6 +4780,7 @@ impl<'de> serde::Deserialize<'de> for Reply {
             Session,
             CapturedText,
             Rows,
+            Stats,
         }
         impl<'de> serde::Deserialize<'de> for GeneratedField {
             fn deserialize<D>(deserializer: D) -> std::result::Result<GeneratedField, D::Error>
@@ -4199,6 +4809,7 @@ impl<'de> serde::Deserialize<'de> for Reply {
                             "session" => Ok(GeneratedField::Session),
                             "capturedText" | "captured_text" => Ok(GeneratedField::CapturedText),
                             "rows" => Ok(GeneratedField::Rows),
+                            "stats" => Ok(GeneratedField::Stats),
                             _ => Err(serde::de::Error::unknown_field(value, FIELDS)),
                         }
                     }
@@ -4272,6 +4883,13 @@ impl<'de> serde::Deserialize<'de> for Reply {
                             result__ = map_.next_value::<::std::option::Option<_>>()?.map(reply::Result::Rows)
 ;
                         }
+                        GeneratedField::Stats => {
+                            if result__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("stats"));
+                            }
+                            result__ = map_.next_value::<::std::option::Option<_>>()?.map(reply::Result::Stats)
+;
+                        }
                     }
                 }
                 Ok(Reply {
@@ -4335,6 +4953,9 @@ impl serde::Serialize for Request {
                 request::Body::FetchRows(v) => {
                     struct_ser.serialize_field("fetchRows", v)?;
                 }
+                request::Body::GetStats(v) => {
+                    struct_ser.serialize_field("getStats", v)?;
+                }
             }
         }
         struct_ser.end()
@@ -4366,6 +4987,8 @@ impl<'de> serde::Deserialize<'de> for Request {
             "capturePane",
             "fetch_rows",
             "fetchRows",
+            "get_stats",
+            "getStats",
         ];
 
         #[allow(clippy::enum_variant_names)]
@@ -4381,6 +5004,7 @@ impl<'de> serde::Deserialize<'de> for Request {
             SendInput,
             CapturePane,
             FetchRows,
+            GetStats,
         }
         impl<'de> serde::Deserialize<'de> for GeneratedField {
             fn deserialize<D>(deserializer: D) -> std::result::Result<GeneratedField, D::Error>
@@ -4413,6 +5037,7 @@ impl<'de> serde::Deserialize<'de> for Request {
                             "sendInput" | "send_input" => Ok(GeneratedField::SendInput),
                             "capturePane" | "capture_pane" => Ok(GeneratedField::CapturePane),
                             "fetchRows" | "fetch_rows" => Ok(GeneratedField::FetchRows),
+                            "getStats" | "get_stats" => Ok(GeneratedField::GetStats),
                             _ => Err(serde::de::Error::unknown_field(value, FIELDS)),
                         }
                     }
@@ -4512,6 +5137,13 @@ impl<'de> serde::Deserialize<'de> for Request {
                                 return Err(serde::de::Error::duplicate_field("fetchRows"));
                             }
                             body__ = map_.next_value::<::std::option::Option<_>>()?.map(request::Body::FetchRows)
+;
+                        }
+                        GeneratedField::GetStats => {
+                            if body__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("getStats"));
+                            }
+                            body__ = map_.next_value::<::std::option::Option<_>>()?.map(request::Body::GetStats)
 ;
                         }
                     }
@@ -5606,6 +6238,114 @@ impl<'de> serde::Deserialize<'de> for SessionList {
             }
         }
         deserializer.deserialize_struct("shoji.v1.SessionList", FIELDS, GeneratedVisitor)
+    }
+}
+impl serde::Serialize for Stats {
+    #[allow(deprecated)]
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeStruct;
+        let mut len = 0;
+        if !self.panes.is_empty() {
+            len += 1;
+        }
+        if !self.clients.is_empty() {
+            len += 1;
+        }
+        let mut struct_ser = serializer.serialize_struct("shoji.v1.Stats", len)?;
+        if !self.panes.is_empty() {
+            struct_ser.serialize_field("panes", &self.panes)?;
+        }
+        if !self.clients.is_empty() {
+            struct_ser.serialize_field("clients", &self.clients)?;
+        }
+        struct_ser.end()
+    }
+}
+impl<'de> serde::Deserialize<'de> for Stats {
+    #[allow(deprecated)]
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        const FIELDS: &[&str] = &[
+            "panes",
+            "clients",
+        ];
+
+        #[allow(clippy::enum_variant_names)]
+        enum GeneratedField {
+            Panes,
+            Clients,
+        }
+        impl<'de> serde::Deserialize<'de> for GeneratedField {
+            fn deserialize<D>(deserializer: D) -> std::result::Result<GeneratedField, D::Error>
+            where
+                D: serde::Deserializer<'de>,
+            {
+                struct GeneratedVisitor;
+
+                impl serde::de::Visitor<'_> for GeneratedVisitor {
+                    type Value = GeneratedField;
+
+                    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                        write!(formatter, "expected one of: {:?}", &FIELDS)
+                    }
+
+                    #[allow(unused_variables)]
+                    fn visit_str<E>(self, value: &str) -> std::result::Result<GeneratedField, E>
+                    where
+                        E: serde::de::Error,
+                    {
+                        match value {
+                            "panes" => Ok(GeneratedField::Panes),
+                            "clients" => Ok(GeneratedField::Clients),
+                            _ => Err(serde::de::Error::unknown_field(value, FIELDS)),
+                        }
+                    }
+                }
+                deserializer.deserialize_identifier(GeneratedVisitor)
+            }
+        }
+        struct GeneratedVisitor;
+        impl<'de> serde::de::Visitor<'de> for GeneratedVisitor {
+            type Value = Stats;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("struct shoji.v1.Stats")
+            }
+
+            fn visit_map<V>(self, mut map_: V) -> std::result::Result<Stats, V::Error>
+                where
+                    V: serde::de::MapAccess<'de>,
+            {
+                let mut panes__ = None;
+                let mut clients__ = None;
+                while let Some(k) = map_.next_key()? {
+                    match k {
+                        GeneratedField::Panes => {
+                            if panes__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("panes"));
+                            }
+                            panes__ = Some(map_.next_value()?);
+                        }
+                        GeneratedField::Clients => {
+                            if clients__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("clients"));
+                            }
+                            clients__ = Some(map_.next_value()?);
+                        }
+                    }
+                }
+                Ok(Stats {
+                    panes: panes__.unwrap_or_default(),
+                    clients: clients__.unwrap_or_default(),
+                })
+            }
+        }
+        deserializer.deserialize_struct("shoji.v1.Stats", FIELDS, GeneratedVisitor)
     }
 }
 impl serde::Serialize for Style {

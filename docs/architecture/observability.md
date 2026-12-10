@@ -50,9 +50,19 @@ reproducing a problem without restarting the daemon (which would kill every shel
 the protocol exists, `shojid --log-level` sets it at startup.
 
 ### 6. Count what matters for the budgets
-Keep cheap counters for: bytes processed per pane, frames coalesced or dropped per client,
-event-stream lag per subscriber, frame times. Expose them through a debug protocol command
-(`shoji debug stats`) so performance problems can be diagnosed in the field.
+Keep cheap counters, updated where the work happens without locks or allocation, and
+expose them through the protocol (`GetStats`, which `shoji debug stats` prints) so
+performance problems can be diagnosed in the field. Latencies are kept as distributions
+in fixed memory and reported as p50, p99 and maximum, never as averages. The daemon
+counts:
+- **Per pane:** bytes read from its program and written to it, and input latency: from
+  input reaching the pane to its last byte being written to the PTY.
+- **Per client:** screen updates sent, and output latency: from reading a pane's output to
+  writing the update that shows it to the client's socket. A client that reads slowly
+  shows up here as growing latency; updates are coalesced, never dropped, so there are no
+  drops to count.
+
+The app's frame times come from its signposts ([rendering-metal](../swift/rendering-metal.md)).
 
 ## Red flags
 

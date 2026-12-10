@@ -14,7 +14,7 @@ use std::str::FromStr;
 
 use clap::{Args, Parser, Subcommand};
 use shoji_protocol::{
-    CapturePane, Channel, CreateSession, DEFAULT_CHANNEL, GridSize, KeyEvent, KillPane,
+    CapturePane, Channel, CreateSession, DEFAULT_CHANNEL, GetStats, GridSize, KeyEvent, KillPane,
     KillSession, ListSessions, Modifiers, PaneSpec, ResizePane, SendInput, request, send_input,
 };
 use tracing::level_filters::LevelFilter;
@@ -88,6 +88,7 @@ impl Cli {
                 pane_id: *pane,
                 scrollback_lines: scrollback.0,
             }),
+            Command::Debug(DebugCommand::Stats) => request::Body::GetStats(GetStats {}),
         };
         Ok(vec![body])
     }
@@ -137,6 +138,23 @@ enum Command {
         #[arg(long, value_name = "LINES", default_value = "0")]
         scrollback: Scrollback,
     },
+
+    /// Look inside the daemon, to diagnose it.
+    #[command(subcommand)]
+    Debug(DebugCommand),
+}
+
+#[derive(Debug, Subcommand)]
+enum DebugCommand {
+    /// Print the daemon's counters: how many bytes each pane's program wrote and was
+    /// sent, and how long the daemon took to pass input and output along.
+    ///
+    /// Input latency runs from input reaching the pane to the program being able to
+    /// read it; output latency, from the program's output being read to the screen
+    /// update showing it being sent to a client. Latencies are as p50, p99 and the
+    /// maximum, rounded up by at most an eighth. A pane counts from when it started, a
+    /// client from when it connected.
+    Stats,
 }
 
 /// What `shoji new-session` takes.

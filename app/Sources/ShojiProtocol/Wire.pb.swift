@@ -518,6 +518,14 @@ public nonisolated struct WireRequest: Sendable {
     set {body = .fetchRows(newValue)}
   }
 
+  public var getStats: WireGetStats {
+    get {
+      if case .getStats(let v)? = body {return v}
+      return WireGetStats()
+    }
+    set {body = .getStats(newValue)}
+  }
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public nonisolated enum OneOf_Body: Equatable, Sendable {
@@ -531,6 +539,7 @@ public nonisolated struct WireRequest: Sendable {
     case sendInput(WireSendInput)
     case capturePane(WireCapturePane)
     case fetchRows(WireFetchRows)
+    case getStats(WireGetStats)
 
   }
 
@@ -598,6 +607,14 @@ public nonisolated struct WireReply: Sendable {
     set {result = .rows(newValue)}
   }
 
+  public var stats: WireStats {
+    get {
+      if case .stats(let v)? = result {return v}
+      return WireStats()
+    }
+    set {result = .stats(newValue)}
+  }
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public nonisolated enum OneOf_Result: Equatable, Sendable {
@@ -609,6 +626,7 @@ public nonisolated struct WireReply: Sendable {
     case session(WireSession)
     case capturedText(WireCapturedText)
     case rows(WireRows)
+    case stats(WireStats)
 
   }
 
@@ -1189,6 +1207,118 @@ public nonisolated struct WireRows: Sendable {
   public init() {}
 }
 
+/// Reads the daemon's counters, for diagnosing performance. Answered with `Stats`.
+public nonisolated struct WireGetStats: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// The daemon's counters now. A pane's count from when it started, a client's from when
+/// it connected.
+public nonisolated struct WireStats: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Every pane, by id, including those whose program has exited.
+  public var panes: [WirePaneStats] = []
+
+  /// Every connected client, in the order they connected, including the one asking.
+  public var clients: [WireClientStats] = []
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+public nonisolated struct WirePaneStats: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var paneID: UInt64 = 0
+
+  /// Bytes read from the program and fed to the pane's terminal.
+  public var outputBytes: UInt64 = 0
+
+  /// Bytes written to the program: its input, and the terminal's answers to its queries.
+  public var inputBytes: UInt64 = 0
+
+  /// From input reaching the pane to its last byte being written to the program.
+  public var inputLatency: WireLatency {
+    get {_inputLatency ?? WireLatency()}
+    set {_inputLatency = newValue}
+  }
+  /// Returns true if `inputLatency` has been explicitly set.
+  public var hasInputLatency: Bool {self._inputLatency != nil}
+  /// Clears the value of `inputLatency`. Subsequent reads from it will return its default value.
+  public mutating func clearInputLatency() {self._inputLatency = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _inputLatency: WireLatency? = nil
+}
+
+public nonisolated struct WireClientStats: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The connection's number, as the daemon's log shows it.
+  public var connection: UInt64 = 0
+
+  /// The name the client gave in its hello; empty until it has said hello.
+  public var clientName: String = String()
+
+  /// Screen updates sent to the client. Each brings one pane's screen up to date,
+  /// however much output came in since the last.
+  public var screenUpdates: UInt64 = 0
+
+  /// From reading a pane's output to writing the update that shows it to the client's
+  /// socket. It grows when the client reads slowly.
+  public var outputLatency: WireLatency {
+    get {_outputLatency ?? WireLatency()}
+    set {_outputLatency = newValue}
+  }
+  /// Returns true if `outputLatency` has been explicitly set.
+  public var hasOutputLatency: Bool {self._outputLatency != nil}
+  /// Clears the value of `outputLatency`. Subsequent reads from it will return its default value.
+  public mutating func clearOutputLatency() {self._outputLatency = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _outputLatency: WireLatency? = nil
+}
+
+/// How long something took, over every time it happened. Percentiles are rounded up by
+/// at most an eighth; the maximum is exact. All zero when it never happened.
+public nonisolated struct WireLatency: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var count: UInt64 = 0
+
+  public var p50Nanos: UInt64 = 0
+
+  public var p99Nanos: UInt64 = 0
+
+  public var maxNanos: UInt64 = 0
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
 /// The latest state of a pane's screen. Updates are coalesced: a client that falls
 /// behind gets the current contents of every row that changed, never a backlog.
 ///
@@ -1760,7 +1890,7 @@ nonisolated extension WireDaemonHello: SwiftProtobuf.Message, SwiftProtobuf._Mes
 
 nonisolated extension WireRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Request"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{3}list_sessions\0\u{3}create_session\0\u{3}kill_session\0\u{3}kill_pane\0\u{3}resize_pane\0\u{1}attach\0\u{1}detach\0\u{3}send_input\0\u{3}capture_pane\0\u{3}fetch_rows\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{3}list_sessions\0\u{3}create_session\0\u{3}kill_session\0\u{3}kill_pane\0\u{3}resize_pane\0\u{1}attach\0\u{1}detach\0\u{3}send_input\0\u{3}capture_pane\0\u{3}fetch_rows\0\u{3}get_stats\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1899,6 +2029,19 @@ nonisolated extension WireRequest: SwiftProtobuf.Message, SwiftProtobuf._Message
           self.body = .fetchRows(v)
         }
       }()
+      case 12: try {
+        var v: WireGetStats?
+        var hadOneofValue = false
+        if let current = self.body {
+          hadOneofValue = true
+          if case .getStats(let m) = current {v = m; self.body = nil}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.body = .getStats(v)
+        }
+      }()
       default: break
       }
     }
@@ -1953,6 +2096,10 @@ nonisolated extension WireRequest: SwiftProtobuf.Message, SwiftProtobuf._Message
       guard case .fetchRows(let v)? = self.body else { preconditionFailure() }
       try visitor.visitSingularMessageField(value: v, fieldNumber: 11)
     }()
+    case .getStats?: try {
+      guard case .getStats(let v)? = self.body else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 12)
+    }()
     case nil: break
     }
     try unknownFields.traverse(visitor: &visitor)
@@ -1968,7 +2115,7 @@ nonisolated extension WireRequest: SwiftProtobuf.Message, SwiftProtobuf._Message
 
 nonisolated extension WireReply: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Reply"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{1}error\0\u{1}done\0\u{1}sessions\0\u{1}session\0\u{3}captured_text\0\u{1}rows\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{1}error\0\u{1}done\0\u{1}sessions\0\u{1}session\0\u{3}captured_text\0\u{1}rows\0\u{1}stats\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2055,6 +2202,19 @@ nonisolated extension WireReply: SwiftProtobuf.Message, SwiftProtobuf._MessageIm
           self.result = .rows(v)
         }
       }()
+      case 8: try {
+        var v: WireStats?
+        var hadOneofValue = false
+        if let current = self.result {
+          hadOneofValue = true
+          if case .stats(let m) = current {v = m; self.result = nil}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.result = .stats(v)
+        }
+      }()
       default: break
       }
     }
@@ -2092,6 +2252,10 @@ nonisolated extension WireReply: SwiftProtobuf.Message, SwiftProtobuf._MessageIm
     case .rows?: try {
       guard case .rows(let v)? = self.result else { preconditionFailure() }
       try visitor.visitSingularMessageField(value: v, fieldNumber: 7)
+    }()
+    case .stats?: try {
+      guard case .stats(let v)? = self.result else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 8)
     }()
     case nil: break
     }
@@ -3118,6 +3282,203 @@ nonisolated extension WireRows: SwiftProtobuf.Message, SwiftProtobuf._MessageImp
     if lhs.historyGeneration != rhs.historyGeneration {return false}
     if lhs.firstRow != rhs.firstRow {return false}
     if lhs.rows != rhs.rows {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension WireGetStats: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".GetStats"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap()
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    // Load everything into unknown fields
+    while try decoder.nextFieldNumber() != nil {}
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: WireGetStats, rhs: WireGetStats) -> Bool {
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension WireStats: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".Stats"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}panes\0\u{1}clients\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedMessageField(value: &self.panes) }()
+      case 2: try { try decoder.decodeRepeatedMessageField(value: &self.clients) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.panes.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.panes, fieldNumber: 1)
+    }
+    if !self.clients.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.clients, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: WireStats, rhs: WireStats) -> Bool {
+    if lhs.panes != rhs.panes {return false}
+    if lhs.clients != rhs.clients {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension WirePaneStats: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".PaneStats"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}pane_id\0\u{3}output_bytes\0\u{3}input_bytes\0\u{3}input_latency\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularUInt64Field(value: &self.paneID) }()
+      case 2: try { try decoder.decodeSingularUInt64Field(value: &self.outputBytes) }()
+      case 3: try { try decoder.decodeSingularUInt64Field(value: &self.inputBytes) }()
+      case 4: try { try decoder.decodeSingularMessageField(value: &self._inputLatency) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    if self.paneID != 0 {
+      try visitor.visitSingularUInt64Field(value: self.paneID, fieldNumber: 1)
+    }
+    if self.outputBytes != 0 {
+      try visitor.visitSingularUInt64Field(value: self.outputBytes, fieldNumber: 2)
+    }
+    if self.inputBytes != 0 {
+      try visitor.visitSingularUInt64Field(value: self.inputBytes, fieldNumber: 3)
+    }
+    try { if let v = self._inputLatency {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 4)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: WirePaneStats, rhs: WirePaneStats) -> Bool {
+    if lhs.paneID != rhs.paneID {return false}
+    if lhs.outputBytes != rhs.outputBytes {return false}
+    if lhs.inputBytes != rhs.inputBytes {return false}
+    if lhs._inputLatency != rhs._inputLatency {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension WireClientStats: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ClientStats"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}connection\0\u{3}client_name\0\u{3}screen_updates\0\u{3}output_latency\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularUInt64Field(value: &self.connection) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.clientName) }()
+      case 3: try { try decoder.decodeSingularUInt64Field(value: &self.screenUpdates) }()
+      case 4: try { try decoder.decodeSingularMessageField(value: &self._outputLatency) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    if self.connection != 0 {
+      try visitor.visitSingularUInt64Field(value: self.connection, fieldNumber: 1)
+    }
+    if !self.clientName.isEmpty {
+      try visitor.visitSingularStringField(value: self.clientName, fieldNumber: 2)
+    }
+    if self.screenUpdates != 0 {
+      try visitor.visitSingularUInt64Field(value: self.screenUpdates, fieldNumber: 3)
+    }
+    try { if let v = self._outputLatency {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 4)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: WireClientStats, rhs: WireClientStats) -> Bool {
+    if lhs.connection != rhs.connection {return false}
+    if lhs.clientName != rhs.clientName {return false}
+    if lhs.screenUpdates != rhs.screenUpdates {return false}
+    if lhs._outputLatency != rhs._outputLatency {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension WireLatency: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".Latency"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}count\0\u{3}p50_nanos\0\u{3}p99_nanos\0\u{3}max_nanos\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularUInt64Field(value: &self.count) }()
+      case 2: try { try decoder.decodeSingularUInt64Field(value: &self.p50Nanos) }()
+      case 3: try { try decoder.decodeSingularUInt64Field(value: &self.p99Nanos) }()
+      case 4: try { try decoder.decodeSingularUInt64Field(value: &self.maxNanos) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.count != 0 {
+      try visitor.visitSingularUInt64Field(value: self.count, fieldNumber: 1)
+    }
+    if self.p50Nanos != 0 {
+      try visitor.visitSingularUInt64Field(value: self.p50Nanos, fieldNumber: 2)
+    }
+    if self.p99Nanos != 0 {
+      try visitor.visitSingularUInt64Field(value: self.p99Nanos, fieldNumber: 3)
+    }
+    if self.maxNanos != 0 {
+      try visitor.visitSingularUInt64Field(value: self.maxNanos, fieldNumber: 4)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: WireLatency, rhs: WireLatency) -> Bool {
+    if lhs.count != rhs.count {return false}
+    if lhs.p50Nanos != rhs.p50Nanos {return false}
+    if lhs.p99Nanos != rhs.p99Nanos {return false}
+    if lhs.maxNanos != rhs.maxNanos {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

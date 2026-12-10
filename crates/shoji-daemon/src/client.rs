@@ -8,11 +8,16 @@
 //! then sends what changed since its last update: when the client reads slowly, that
 //! task waits on the outbox while changes pile up in the pane as one update, so a slow
 //! client gets the latest screen, never a backlog.
+//!
+//! Each connection keeps its client's counters ([`ClientStats`]): an update that shows
+//! new output carries the time that output was read through the outbox, and the writer
+//! records how long it took once the update is on the socket.
 
 use std::collections::HashMap;
 use std::io;
 use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
 
 use prost::Message;
 use shoji_protocol::{
@@ -30,9 +35,10 @@ use tracing::{debug, error, info};
 
 use crate::account::Account;
 use crate::sessions::{SessionId, Sessions};
+use crate::stats::{ClientStats, Clients};
 use crate::wire::{
-    RequestError, grid_size, grid_size_or_default, key_event, session_name, wire_cursor,
-    wire_exit_status, wire_row, wire_rows, wire_session, wire_size,
+    RequestError, grid_size, grid_size_or_default, key_event, session_name, wire_client_stats,
+    wire_cursor, wire_exit_status, wire_pane_stats, wire_row, wire_rows, wire_session, wire_size,
 };
 use crate::{Pane, PaneId, PaneStatus, ScreenUpdate, ScreenVersion};
 
@@ -60,6 +66,7 @@ const WRITE_BATCH: usize = 256 * 1024;
 pub(crate) struct Shared {
     pub(crate) sessions: Sessions,
     pub(crate) account: Account,
+    pub(crate) clients: Arc<Clients>,
 }
 
 /// Why a connection ended other than by the client closing it.
@@ -79,15 +86,23 @@ pub(crate) enum ConnectionError {
     NotARequest,
 }
 
-/// Serves one client until it disconnects or breaks the protocol.
-pub(crate) async fn serve(stream: UnixStream, shared: Arc<Shared>) -> Result<(), ConnectionError> {
+/// Serves one client, the daemon's `connection`th, until it disconnects or breaks the
+/// protocol.
+pub(crate) async fn serve(
+    stream: UnixStream,
+    shared: Arc<Shared>,
+    connection: u64,
+) -> Result<(), ConnectionError> {
+    let stats = Arc::new(ClientStats::new(connection));
+    let _listed = shared.clients.register(Arc::clone(&stats));
     let (read, write) = stream.into_split();
     let (outbox, outbox_rx) = mpsc::channel(OUTBOX);
-    let mut writer = tokio::spawn(write_messages(write, outbox_rx));
+    let mut writer = tokio::spawn(write_messages(write, outbox_rx, Arc::clone(&stats)));
     let mut connection = Connection {
         reader: MessageReader::new(read),
         outbox,
         shared,
+        stats,
         attachments: HashMap::new(),
     };
     let result = tokio::select! {
@@ -109,9 +124,27 @@ pub(crate) async fn serve(stream: UnixStream, shared: Arc<Shared>) -> Result<(),
 
 struct Connection {
     reader: MessageReader,
-    outbox: mpsc::Sender<wire::DaemonMessage>,
+    outbox: mpsc::Sender<Outgoing>,
     shared: Arc<Shared>,
+    stats: Arc<ClientStats>,
     attachments: HashMap<PaneId, Attachment>,
+}
+
+/// A message on its way to the client.
+struct Outgoing {
+    message: wire::DaemonMessage,
+    /// For the last message of an update that shows new output: when the oldest of that
+    /// output was read.
+    shows_output_read_at: Option<Instant>,
+}
+
+impl From<wire::DaemonMessage> for Outgoing {
+    fn from(message: wire::DaemonMessage) -> Self {
+        Self {
+            message,
+            shows_output_read_at: None,
+        }
+    }
 }
 
 impl Connection {
@@ -139,6 +172,7 @@ impl Connection {
         let refusal = match hello.message {
             Some(client_message::Message::Hello(hello)) => {
                 let version = hello.version.unwrap_or_default();
+                let _ = self.stats.name.set(hello.client_name.clone());
                 info!(
                     client = ?loggable(&hello.client_name),
                     build = ?loggable(&hello.build_id),
@@ -210,10 +244,10 @@ impl Connection {
         }
         // The attachment starts after the reply is queued, so the client hears that it's
         // attached before the pane's first update.
-        let _ = self.outbox.send(reply).await;
+        let _ = self.outbox.send(reply.into()).await;
         if let Some(pane) = attach {
             let id = pane.id();
-            let task = tokio::spawn(forward(pane, self.outbox.clone()));
+            let task = tokio::spawn(forward(pane, self.outbox.clone(), Arc::clone(&self.stats)));
             self.attachments.insert(id, Attachment(task));
         }
     }
@@ -318,6 +352,20 @@ impl Connection {
                     &read,
                 )))
             }
+            Body::GetStats(wire::GetStats {}) => Ok(reply::Result::Stats(self.stats())),
+        }
+    }
+
+    /// Every pane's and connected client's counters.
+    fn stats(&self) -> wire::Stats {
+        let panes = self.shared.sessions.panes();
+        let clients = self.shared.clients.list();
+        wire::Stats {
+            panes: panes.iter().map(|pane| wire_pane_stats(pane)).collect(),
+            clients: clients
+                .iter()
+                .map(|client| wire_client_stats(client))
+                .collect(),
         }
     }
 
@@ -325,9 +373,12 @@ impl Connection {
         // A closed outbox means the writer stopped, which ends the connection anyway.
         let _ = self
             .outbox
-            .send(wire::DaemonMessage {
-                message: Some(message),
-            })
+            .send(
+                wire::DaemonMessage {
+                    message: Some(message),
+                }
+                .into(),
+            )
             .await;
     }
 }
@@ -359,8 +410,9 @@ impl Drop for Attachment {
     }
 }
 
-/// Sends `pane`'s events to `outbox` until the pane closes or the client goes away.
-async fn forward(pane: Arc<Pane>, outbox: mpsc::Sender<wire::DaemonMessage>) {
+/// Sends `pane`'s events to `outbox` until the pane closes or the client goes away,
+/// counting screen updates in `client`'s stats.
+async fn forward(pane: Arc<Pane>, outbox: mpsc::Sender<Outgoing>, client: Arc<ClientStats>) {
     let id = pane.id();
     let mut changes = pane.subscribe();
     let mut version = ScreenVersion::default();
@@ -379,6 +431,7 @@ async fn forward(pane: Arc<Pane>, outbox: mpsc::Sender<wire::DaemonMessage>) {
         if !update.rows.is_empty() || shown != Some(state) {
             shown = Some(state);
             screen_updates(id, &update, &mut messages);
+            client.screen_updates.fetch_add(1, Ordering::Relaxed);
         }
         if let Some(title) = update.title {
             messages.push(event::Event::TitleChanged(wire::TitleChanged {
@@ -393,11 +446,15 @@ async fn forward(pane: Arc<Pane>, outbox: mpsc::Sender<wire::DaemonMessage>) {
                 status: Some(wire_exit_status(status)),
             }));
         }
-        for message in messages {
-            let message = wire::DaemonMessage {
-                message: Some(daemon_message::Message::Event(wire::Event {
-                    event: Some(message),
-                })),
+        let last = messages.len().saturating_sub(1);
+        for (index, message) in messages.into_iter().enumerate() {
+            let message = Outgoing {
+                message: wire::DaemonMessage {
+                    message: Some(daemon_message::Message::Event(wire::Event {
+                        event: Some(message),
+                    })),
+                },
+                shows_output_read_at: update.output_read_at.filter(|_| index == last),
             };
             if outbox.send(message).await.is_err() {
                 return;
@@ -499,28 +556,38 @@ impl MessageReader {
 }
 
 /// Writes the outbox's messages to the socket, several per write when they queue up,
-/// until the outbox closes.
+/// until the outbox closes. Records in `stats` how long the output each message shows
+/// took to reach the socket.
 async fn write_messages(
     mut write: OwnedWriteHalf,
-    mut outbox: mpsc::Receiver<wire::DaemonMessage>,
+    mut outbox: mpsc::Receiver<Outgoing>,
+    stats: Arc<ClientStats>,
 ) -> io::Result<()> {
     let mut buffer = Vec::new();
+    let mut output_read_at = Vec::new();
     while let Some(message) = outbox.recv().await {
         buffer.clear();
-        frame(&message, &mut buffer);
+        output_read_at.clear();
+        frame(&message, &mut buffer, &mut output_read_at);
         while buffer.len() < WRITE_BATCH {
             let Ok(message) = outbox.try_recv() else {
                 break;
             };
-            frame(&message, &mut buffer);
+            frame(&message, &mut buffer, &mut output_read_at);
         }
         write.write_all(&buffer).await?;
+        for read_at in &output_read_at {
+            stats.output_latency.record(read_at.elapsed());
+        }
     }
     write.shutdown().await
 }
 
-fn frame(message: &wire::DaemonMessage, buffer: &mut Vec<u8>) {
-    if let Err(error) = shoji_protocol::write_frame(message, buffer) {
+/// Adds `outgoing`'s frame to `buffer`, and when the output it shows was read to
+/// `output_read_at`.
+fn frame(outgoing: &Outgoing, buffer: &mut Vec<u8>, output_read_at: &mut Vec<Instant>) {
+    output_read_at.extend(outgoing.shows_output_read_at);
+    if let Err(error) = shoji_protocol::write_frame(&outgoing.message, buffer) {
         // Senders keep messages within a frame; only a single enormous row gets here.
         error!(%error, "dropped a message too large for a frame");
     }

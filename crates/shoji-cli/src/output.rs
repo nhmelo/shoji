@@ -5,7 +5,7 @@
 use std::fmt::Write as _;
 use std::io::{self, Write as _};
 
-use shoji_protocol::{Pane, Session, exit_status, reply};
+use shoji_protocol::{Latency, Pane, Session, Stats, exit_status, reply};
 
 use crate::error::Error;
 
@@ -22,6 +22,7 @@ pub(crate) fn result(json: bool, result: &reply::Result) -> Result<(), Error> {
             reply::Result::Sessions(sessions) => serde_json::to_string_pretty(sessions),
             reply::Result::Session(session) => serde_json::to_string_pretty(session),
             reply::Result::CapturedText(captured) => serde_json::to_string_pretty(captured),
+            reply::Result::Stats(stats) => serde_json::to_string_pretty(stats),
             reply::Result::Error(_) | reply::Result::Rows(_) => return Err(unasked(result)),
         }?;
         text.push('\n');
@@ -32,6 +33,7 @@ pub(crate) fn result(json: bool, result: &reply::Result) -> Result<(), Error> {
             reply::Result::Sessions(list) => sessions_table(&list.sessions),
             reply::Result::Session(session) => sessions_table(std::slice::from_ref(session)),
             reply::Result::CapturedText(captured) => lines(&captured.text),
+            reply::Result::Stats(stats) => stats_tables(stats),
             reply::Result::Error(_) | reply::Result::Rows(_) => return Err(unasked(result)),
         }
     };
@@ -74,24 +76,90 @@ fn lines(text: &str) -> String {
 /// A table with a row per pane, headed by the column names; nothing when there are no
 /// sessions.
 fn sessions_table(sessions: &[Session]) -> String {
-    const HEADER: [&str; 6] = ["SESSION", "NAME", "PANE", "SIZE", "STATUS", "TITLE"];
-    let mut rows = vec![HEADER.map(String::from)];
-    for session in sessions {
-        for pane in &session.panes {
-            rows.push([
+    let rows = sessions.iter().flat_map(|session| {
+        session.panes.iter().map(|pane| {
+            [
                 session.id.to_string(),
                 session.name.clone(),
                 pane.id.to_string(),
                 size(pane),
                 status(pane),
                 pane.title.clone(),
-            ]);
-        }
-    }
+            ]
+        })
+    });
+    table(["SESSION", "NAME", "PANE", "SIZE", "STATUS", "TITLE"], rows)
+}
+
+/// A table of the panes' counters and one of the clients', each with a row per pane or
+/// client, separated by a blank line. A table with no rows is left out.
+fn stats_tables(stats: &Stats) -> String {
+    let panes = stats.panes.iter().map(|pane| {
+        let [count, p50, p99, max] = latency(pane.input_latency);
+        [
+            pane.pane_id.to_string(),
+            bytes(pane.output_bytes),
+            bytes(pane.input_bytes),
+            count,
+            p50,
+            p99,
+            max,
+        ]
+    });
+    let panes = table(
+        [
+            "PANE",
+            "OUTPUT",
+            "INPUT",
+            "INPUTS",
+            "INPUT P50",
+            "INPUT P99",
+            "INPUT MAX",
+        ],
+        panes,
+    );
+    let clients = stats.clients.iter().map(|client| {
+        let [_, p50, p99, max] = latency(client.output_latency);
+        [
+            client.connection.to_string(),
+            client.client_name.clone(),
+            client.screen_updates.to_string(),
+            p50,
+            p99,
+            max,
+        ]
+    });
+    let clients = table(
+        [
+            "CLIENT",
+            "NAME",
+            "UPDATES",
+            "OUTPUT P50",
+            "OUTPUT P99",
+            "OUTPUT MAX",
+        ],
+        clients,
+    );
+    [panes, clients]
+        .into_iter()
+        .filter(|table| !table.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// `rows` laid out in columns under `header`, two spaces apart; nothing when there are
+/// no rows.
+fn table<const COLUMNS: usize>(
+    header: [&str; COLUMNS],
+    rows: impl IntoIterator<Item = [String; COLUMNS]>,
+) -> String {
+    let rows: Vec<[String; COLUMNS]> = std::iter::once(header.map(String::from))
+        .chain(rows)
+        .collect();
     if rows.len() == 1 {
         return String::new();
     }
-    let mut widths = [0; HEADER.len()];
+    let mut widths = [0; COLUMNS];
     for row in &rows {
         for (width, cell) in widths.iter_mut().zip(row) {
             *width = (*width).max(cell.chars().count());
@@ -107,6 +175,54 @@ fn sessions_table(sessions: &[Session]) -> String {
         table.push('\n');
     }
     table
+}
+
+/// A latency's count, p50, p99 and maximum; the last three are "-" if nothing was
+/// counted.
+fn latency(latency: Option<Latency>) -> [String; 4] {
+    let latency = latency.unwrap_or_default();
+    if latency.count == 0 {
+        return ["0", "-", "-", "-"].map(String::from);
+    }
+    [
+        latency.count.to_string(),
+        duration(latency.p50_nanos),
+        duration(latency.p99_nanos),
+        duration(latency.max_nanos),
+    ]
+}
+
+/// A duration in the largest unit it has at least one of, to about three digits.
+fn duration(nanos: u64) -> String {
+    const UNITS: [(u64, &str); 3] = [(1_000_000_000, "s"), (1_000_000, "ms"), (1_000, "µs")];
+    UNITS.iter().find(|&&(size, _)| nanos >= size).map_or_else(
+        || format!("{nanos} ns"),
+        |&(size, unit)| scaled(nanos, size, unit),
+    )
+}
+
+/// A byte count in the largest binary unit it has at least one of, to about three
+/// digits.
+fn bytes(count: u64) -> String {
+    const UNITS: [(u64, &str); 3] = [(1 << 30, "GiB"), (1 << 20, "MiB"), (1 << 10, "KiB")];
+    UNITS.iter().find(|&&(size, _)| count >= size).map_or_else(
+        || format!("{count} B"),
+        |&(size, unit)| scaled(count, size, unit),
+    )
+}
+
+/// `value` in units of `size`: with one decimal below ten, whole above.
+fn scaled(value: u64, size: u64, unit: &str) -> String {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "shown to about three digits, far coarser than f64"
+    )]
+    let scaled = value as f64 / size as f64;
+    if scaled < 10.0 {
+        format!("{scaled:.1} {unit}")
+    } else {
+        format!("{scaled:.0} {unit}")
+    }
 }
 
 fn size(pane: &Pane) -> String {
@@ -129,7 +245,7 @@ fn status(pane: &Pane) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shoji_protocol::{ExitStatus, GridSize};
+    use shoji_protocol::{ClientStats, ExitStatus, GridSize, PaneStats};
 
     fn pane(id: u64, exit: Option<exit_status::Status>) -> Pane {
         Pane {
@@ -173,6 +289,67 @@ mod tests {
         1        work          2     80x24  exited 0
         12       build server  3     80x24  signal 9
         ");
+    }
+
+    #[test]
+    fn stats_have_a_table_for_panes_and_one_for_clients() {
+        let stats = Stats {
+            panes: vec![
+                PaneStats {
+                    pane_id: 1,
+                    output_bytes: 1_572_864,
+                    input_bytes: 312,
+                    input_latency: Some(Latency {
+                        count: 40,
+                        p50_nanos: 18_250,
+                        p99_nanos: 52_000,
+                        max_nanos: 61_250,
+                    }),
+                },
+                PaneStats {
+                    pane_id: 4,
+                    output_bytes: 0,
+                    input_bytes: 0,
+                    input_latency: Some(Latency::default()),
+                },
+            ],
+            clients: vec![
+                ClientStats {
+                    connection: 3,
+                    client_name: "shoji-app".into(),
+                    screen_updates: 950,
+                    output_latency: Some(Latency {
+                        count: 949,
+                        p50_nanos: 96_000,
+                        p99_nanos: 2_880_000,
+                        max_nanos: 1_210_000_000,
+                    }),
+                },
+                ClientStats {
+                    connection: 7,
+                    client_name: "shoji-cli".into(),
+                    screen_updates: 0,
+                    output_latency: None,
+                },
+            ],
+        };
+        insta::assert_snapshot!(stats_tables(&stats), @r"
+        PANE  OUTPUT   INPUT  INPUTS  INPUT P50  INPUT P99  INPUT MAX
+        1     1.5 MiB  312 B  40      18 µs      52 µs      61 µs
+        4     0 B      0 B    0       -          -          -
+
+        CLIENT  NAME       UPDATES  OUTPUT P50  OUTPUT P99  OUTPUT MAX
+        3       shoji-app  950      96 µs       2.9 ms      1.2 s
+        7       shoji-cli  0        -           -           -
+        ");
+    }
+
+    #[test]
+    fn small_durations_and_sizes_keep_their_unit() {
+        assert_eq!(duration(850), "850 ns");
+        assert_eq!(duration(4_250), "4.2 µs");
+        assert_eq!(bytes(1_023), "1023 B");
+        assert_eq!(bytes(1_024), "1.0 KiB");
     }
 
     #[test]

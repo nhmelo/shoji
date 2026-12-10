@@ -87,6 +87,7 @@ message Request {
     SendInput send_input = 9;
     CapturePane capture_pane = 10;
     FetchRows fetch_rows = 11;
+    GetStats get_stats = 12;
   }
 }
 
@@ -104,6 +105,7 @@ message Reply {
     Session session = 5;
     CapturedText captured_text = 6;
     Rows rows = 7;
+    Stats stats = 8;
   }
 }
 
@@ -352,6 +354,54 @@ message Rows {
   // below the screen) are left out, so this may be later than the row asked for.
   uint64 first_row = 2;
   repeated Row rows = 3;
+}
+
+// ---------------------------------------------------------------------------------
+// Diagnostics.
+// ---------------------------------------------------------------------------------
+
+// Reads the daemon's counters, for diagnosing performance. Answered with `Stats`.
+message GetStats {}
+
+// The daemon's counters now. A pane's count from when it started, a client's from when
+// it connected.
+message Stats {
+  // Every pane, by id, including those whose program has exited.
+  repeated PaneStats panes = 1;
+  // Every connected client, in the order they connected, including the one asking.
+  repeated ClientStats clients = 2;
+}
+
+message PaneStats {
+  uint64 pane_id = 1;
+  // Bytes read from the program and fed to the pane's terminal.
+  uint64 output_bytes = 2;
+  // Bytes written to the program: its input, and the terminal's answers to its queries.
+  uint64 input_bytes = 3;
+  // From input reaching the pane to its last byte being written to the program.
+  Latency input_latency = 4;
+}
+
+message ClientStats {
+  // The connection's number, as the daemon's log shows it.
+  uint64 connection = 1;
+  // The name the client gave in its hello; empty until it has said hello.
+  string client_name = 2;
+  // Screen updates sent to the client. Each brings one pane's screen up to date,
+  // however much output came in since the last.
+  uint64 screen_updates = 3;
+  // From reading a pane's output to writing the update that shows it to the client's
+  // socket. It grows when the client reads slowly.
+  Latency output_latency = 4;
+}
+
+// How long something took, over every time it happened. Percentiles are rounded up by
+// at most an eighth; the maximum is exact. All zero when it never happened.
+message Latency {
+  uint64 count = 1;
+  uint64 p50_nanos = 2;
+  uint64 p99_nanos = 3;
+  uint64 max_nanos = 4;
 }
 
 // ---------------------------------------------------------------------------------

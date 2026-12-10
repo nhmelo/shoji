@@ -10,13 +10,21 @@
 //! the version it last saw, and gets their current contents, however much output came in
 //! between: updates coalesce, and nothing queues up for a slow client.
 //!
+//! A pane counts the bytes it moves and how long input takes to reach the program
+//! ([`Pane::stats`]), and each screen update says when the oldest output it shows was
+//! read, so a client can time output's way through the daemon.
+//!
 //! A pane's task is supervised: if it fails or panics, the failure is logged, the pane is
 //! marked failed, its process group is killed, and nothing else is affected.
 
+use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::io;
 use std::ops::Range;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 
 use shoji_vt::{
     Cursor, GridSize, History, KeyEvent, Row, Rows, ScrollbackLimit, Terminal, VtError,
@@ -27,6 +35,7 @@ use tokio::task::JoinHandle;
 use tracing::{Instrument, debug, error, info, info_span, warn};
 
 use crate::pty::{self, ExitStatus, Process, Pty};
+use crate::stats::{Latencies, LatencySummary};
 
 /// How much output is read from the PTY at a time.
 const READ_CHUNK: usize = 64 * 1024;
@@ -36,6 +45,10 @@ const INPUT_QUEUE: usize = 64;
 
 /// How many requests can wait for a pane before senders wait in turn.
 const REQUEST_QUEUE: usize = 16;
+
+/// How many versions that showed new output remember when it was read. A client
+/// further behind is told the oldest of them.
+const OUTPUT_MARKS: usize = 64;
 
 /// The terminal type panes run as. libghostty emulates xterm, and every system has this
 /// terminfo entry.
@@ -110,6 +123,13 @@ pub struct ScreenUpdate {
     pub rows: Vec<(u16, Row)>,
     /// The title the program set, if it changed since the client's version.
     pub title: Option<String>,
+    /// When the oldest output this update shows was read from the program, or `None`
+    /// if it shows none, or is the first update (from the default version), which
+    /// shows everything.
+    ///
+    /// For a client more than a few dozen updates behind, this is the oldest time the
+    /// pane remembers, so it understates how far behind the client is.
+    pub output_read_at: Option<Instant>,
 }
 
 /// Why a pane couldn't be started.
@@ -141,6 +161,17 @@ pub struct PaneSummary {
     /// The name of a job the program started that runs in the foreground, such as `vim`
     /// started from a shell; `None` when the program itself is in the foreground.
     pub foreground_job: Option<String>,
+}
+
+/// What a pane has done since it started (see [`Pane::stats`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PaneStats {
+    /// Bytes read from the program and fed to the terminal.
+    pub output_bytes: u64,
+    /// Bytes written to the program: its input and the terminal's replies.
+    pub input_bytes: u64,
+    /// From input reaching the pane to its last byte being written to the program.
+    pub input_latency: LatencySummary,
 }
 
 /// Why a request to a pane failed.
@@ -178,8 +209,9 @@ pub enum PaneError {
 #[derive(Debug)]
 pub struct Pane {
     id: PaneId,
-    input: mpsc::Sender<Input>,
+    input: mpsc::Sender<(Input, Instant)>,
     requests: mpsc::Sender<Request>,
+    counters: Arc<Counters>,
     /// Closed once the pane's task has stopped and its processes are gone.
     status: watch::Receiver<PaneStatus>,
 }
@@ -223,6 +255,7 @@ impl Pane {
         let (input, input_rx) = mpsc::channel(INPUT_QUEUE);
         let (requests, requests_rx) = mpsc::channel(REQUEST_QUEUE);
         let (status_tx, status) = watch::channel(PaneStatus::Running);
+        let counters = Arc::new(Counters::default());
         let task = PaneTask {
             terminal,
             pty,
@@ -230,6 +263,8 @@ impl Pane {
             status: status_tx.clone(),
             screen: ScreenVersions::default(),
             to_pty: Vec::new(),
+            input_sent: None,
+            counters: Arc::clone(&counters),
         };
         let task = tokio::spawn(task.run(input_rx, requests_rx).instrument(span.clone()));
         tokio::spawn(supervise(task, status_tx).instrument(span));
@@ -237,6 +272,7 @@ impl Pane {
             id,
             input,
             requests,
+            counters,
             status,
         })
     }
@@ -298,7 +334,7 @@ impl Pane {
     }
 
     async fn send_input(&self, input: Input) -> Result<(), PaneError> {
-        match self.input.send(input).await {
+        match self.input.send((input, Instant::now())).await {
             Ok(()) => Ok(()),
             Err(_) => Err(self.gone()),
         }
@@ -370,6 +406,17 @@ impl Pane {
         self.request(|reply| Request::Summary { reply }).await
     }
 
+    /// What the pane has done since it started. Counting never waits for the pane, so
+    /// this works whatever state it's in.
+    #[must_use]
+    pub fn stats(&self) -> PaneStats {
+        PaneStats {
+            output_bytes: self.counters.output_bytes.load(Ordering::Relaxed),
+            input_bytes: self.counters.input_bytes.load(Ordering::Relaxed),
+            input_latency: self.counters.input_latency.summary(),
+        }
+    }
+
     async fn request<T>(
         &self,
         request: impl FnOnce(oneshot::Sender<T>) -> Request,
@@ -407,6 +454,14 @@ impl Pane {
     async fn inject_panic(&self) {
         let _ = self.requests.send(Request::Panic).await;
     }
+}
+
+/// What a pane's task counts, for [`Pane::stats`].
+#[derive(Debug, Default)]
+struct Counters {
+    output_bytes: AtomicU64,
+    input_bytes: AtomicU64,
+    input_latency: Latencies,
 }
 
 /// Input for the program, in the order it was sent.
@@ -481,13 +536,16 @@ struct PaneTask {
     /// empty, apart from replies, so it never holds more than one input message's worth
     /// plus the replies to output read in the meantime.
     to_pty: Vec<u8>,
+    /// When the input in `to_pty` was sent to the pane, if any is there.
+    input_sent: Option<Instant>,
+    counters: Arc<Counters>,
 }
 
 impl PaneTask {
     /// Runs the pane until its handle closes it.
     async fn run(
         mut self,
-        mut inputs: mpsc::Receiver<Input>,
+        mut inputs: mpsc::Receiver<(Input, Instant)>,
         mut requests: mpsc::Receiver<Request>,
     ) -> Result<(), TaskError> {
         let mut buf = vec![0; READ_CHUNK].into_boxed_slice();
@@ -502,10 +560,12 @@ impl PaneTask {
                     Some(Request::Close) | None => break,
                     Some(request) => self.handle(request),
                 },
-                Some(input) = inputs.recv(), if self.to_pty.is_empty() => self.queue(input),
+                Some((input, sent)) = inputs.recv(), if self.to_pty.is_empty() => {
+                    self.queue(input, sent);
+                }
                 written = self.pty.write(&self.to_pty), if !self.to_pty.is_empty() => {
                     let written = written.map_err(TaskError::Write)?;
-                    self.to_pty.drain(..written);
+                    self.wrote(written);
                 }
                 read = self.pty.read(&mut buf), if reading => {
                     match read.map_err(TaskError::Read)? {
@@ -586,7 +646,9 @@ impl PaneTask {
         Ok(self.terminal.read_rows(rows)?)
     }
 
-    fn queue(&mut self, input: Input) {
+    /// Queues `input`, sent to the pane at `sent`, to be written to the program.
+    /// Only called while nothing else is queued.
+    fn queue(&mut self, input: Input, sent: Instant) {
         match input {
             Input::Bytes(bytes) => self.to_pty.extend_from_slice(&bytes),
             Input::Key(event) => {
@@ -597,10 +659,30 @@ impl PaneTask {
             }
             Input::Paste(text) => self.terminal.encode_paste(&text, &mut self.to_pty),
         }
+        if !self.to_pty.is_empty() {
+            self.input_sent = Some(sent);
+        }
+    }
+
+    /// Takes the `written` bytes the PTY accepted off the queue.
+    fn wrote(&mut self, written: usize) {
+        self.to_pty.drain(..written);
+        self.counters
+            .input_bytes
+            .fetch_add(written as u64, Ordering::Relaxed);
+        if self.to_pty.is_empty()
+            && let Some(sent) = self.input_sent.take()
+        {
+            self.counters.input_latency.record(sent.elapsed());
+        }
     }
 
     /// Feeds program output to the terminal and queues the terminal's replies.
     fn output(&mut self, bytes: &[u8]) {
+        self.screen.output_read();
+        self.counters
+            .output_bytes
+            .fetch_add(bytes.len() as u64, Ordering::Relaxed);
         self.terminal.feed(bytes);
         self.to_pty.extend_from_slice(&self.terminal.take_replies());
         if let Some(title) = self.terminal.take_title_change() {
@@ -613,6 +695,9 @@ impl PaneTask {
 
 /// When each part of the screen last changed, so any client can be told what changed
 /// since the version it has, without the pane keeping anything per client.
+///
+/// It also remembers when the output in recent versions was read, so a client can be
+/// told how long the oldest output it hasn't seen has waited.
 #[derive(Default)]
 struct ScreenVersions {
     /// The latest version. It advances when an update finds something changed.
@@ -624,9 +709,19 @@ struct ScreenVersions {
     title_version: u64,
     /// Whether the title changed since the last update.
     title_changed: bool,
+    /// When the first output since the last update was read.
+    unversioned_output: Option<Instant>,
+    /// For the latest versions that showed new output, oldest first, when the first of
+    /// that output was read.
+    output_marks: VecDeque<(u64, Instant)>,
 }
 
 impl ScreenVersions {
+    /// Notes that output is being read now, unless some already waits for an update.
+    fn output_read(&mut self) {
+        self.unversioned_output.get_or_insert_with(Instant::now);
+    }
+
     fn set_title(&mut self, title: String) {
         self.title = title;
         self.title_changed = true;
@@ -643,8 +738,15 @@ impl ScreenVersions {
         let history = terminal.history();
         let screen = terminal.update_screen()?;
         let resized = screen.rows().len() != self.rows.len();
+        let unversioned_output = self.unversioned_output.take();
         if resized || self.title_changed || !screen.changed_rows().is_empty() {
             self.current += 1;
+            if let Some(read_at) = unversioned_output {
+                if self.output_marks.len() == OUTPUT_MARKS {
+                    self.output_marks.pop_front();
+                }
+                self.output_marks.push_back((self.current, read_at));
+            }
             if resized {
                 self.rows.clear();
                 self.rows.resize(screen.rows().len(), self.current);
@@ -672,6 +774,17 @@ impl ScreenVersions {
             history,
             rows,
             title: (self.title_version > since.0).then(|| self.title.clone()),
+            // Output that changed no row, such as a cursor move, has no mark, but this
+            // update still shows it.
+            output_read_at: (since != ScreenVersion::default())
+                .then(|| {
+                    self.output_marks
+                        .iter()
+                        .find(|&&(version, _)| version > since.0)
+                        .map(|&(_, read_at)| read_at)
+                        .or(unversioned_output)
+                })
+                .flatten(),
         })
     }
 }

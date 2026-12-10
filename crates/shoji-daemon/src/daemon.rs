@@ -82,6 +82,7 @@ impl Daemon {
             shared: Arc::new(Shared {
                 sessions: Sessions::new(),
                 account,
+                clients: Arc::default(),
             }),
         })
     }
@@ -108,7 +109,7 @@ impl Daemon {
                         }
                         let shared = Arc::clone(&self.shared);
                         let client = async move {
-                            log_disconnect(client::serve(stream, shared).await);
+                            log_disconnect(client::serve(stream, shared, connections).await);
                         };
                         clients.spawn(client.instrument(span));
                     }

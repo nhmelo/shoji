@@ -237,6 +237,18 @@ impl Sessions {
         list
     }
 
+    /// Every pane, by id.
+    pub(crate) fn panes(&self) -> Vec<Arc<Pane>> {
+        let mut panes: Vec<Arc<Pane>> = self
+            .registry()
+            .panes
+            .values()
+            .map(|(_, pane)| Arc::clone(pane))
+            .collect();
+        panes.sort_by_key(|pane| pane.id());
+        panes
+    }
+
     /// The pane with this id.
     ///
     /// # Errors

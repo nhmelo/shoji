@@ -385,6 +385,85 @@ async fn attached_client_sees_output_and_drives_input() {
     daemon.stop().await;
 }
 
+impl Client {
+    async fn stats(&mut self) -> wire::Stats {
+        match self
+            .request(request::Body::GetStats(wire::GetStats {}))
+            .await
+        {
+            reply::Result::Stats(stats) => stats,
+            other => panic!("expected stats, got {other:?}"),
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stats_count_each_panes_bytes_and_each_clients_updates() {
+    let daemon = TestDaemon::start();
+    let mut watcher = daemon.connect().await;
+    let session = watcher
+        .create(
+            "work",
+            "printf ready; read line; echo \"got:$line\"; sleep 1000",
+        )
+        .await;
+    let pane = pane_of(&session);
+    watcher.attach(pane).await;
+    let mut screen = Mirror::default();
+    screen.wait_for_text(&mut watcher, "ready").await;
+    watcher.type_text(pane, "hi\r").await;
+    screen.wait_for_text(&mut watcher, "got:hi").await;
+
+    let mut asker = daemon.connect().await;
+    // The writer records an update's latency just after sending it, so the last may
+    // not be counted yet.
+    let stats = timeout(TIMEOUT, async {
+        loop {
+            let stats = asker.stats().await;
+            if stats.clients[0]
+                .output_latency
+                .is_some_and(|latency| latency.count > 0)
+            {
+                return stats;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the watcher's updates are timed");
+
+    let [pane_stats] = stats.panes.as_slice() else {
+        panic!("one pane: {stats:?}");
+    };
+    assert_eq!(pane_stats.pane_id, pane);
+    assert_eq!(pane_stats.input_bytes, 3, "{pane_stats:?}");
+    assert!(
+        pane_stats.output_bytes >= "readygot:hi".len() as u64,
+        "{pane_stats:?}"
+    );
+    let input = pane_stats.input_latency.expect("set");
+    assert_eq!(input.count, 1, "{input:?}");
+    assert!(
+        input.p50_nanos > 0 && input.p50_nanos <= input.max_nanos,
+        "{input:?}"
+    );
+
+    let [watching, asking] = stats.clients.as_slice() else {
+        panic!("two clients: {stats:?}");
+    };
+    assert!(watching.connection < asking.connection);
+    assert_eq!(watching.client_name, "shoji-daemon-tests");
+    assert!(watching.screen_updates >= 2, "{watching:?}");
+    let output = watching.output_latency.expect("set");
+    assert!(
+        output.count >= 1 && output.count < watching.screen_updates,
+        "the first update, of the whole screen, isn't timed: {watching:?}"
+    );
+    assert!(output.p99_nanos <= output.max_nanos, "{output:?}");
+    assert_eq!(asking.screen_updates, 0);
+    daemon.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sessions_survive_their_client_disconnecting() {
     let daemon = TestDaemon::start();

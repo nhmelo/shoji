@@ -334,6 +334,44 @@ async fn closing_kills_a_group_that_ignores_hangups() {
     wait_until_writers_are_gone(reader).await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pane_counts_what_it_moves_and_dates_the_output_it_shows() {
+    let pane = shell(
+        1,
+        "printf ready; read line; printf '%s' \"got:$line\"; sleep 1000",
+        &[],
+    );
+    let mut screen = Mirror::new();
+    screen.wait_for_text(&pane, "ready").await;
+    let first = Mirror::new().refresh(&pane).await.output_read_at;
+    assert_eq!(
+        first, None,
+        "a first update shows everything, so it's not dated"
+    );
+
+    let typed = Instant::now();
+    pane.write(b"hi\r".to_vec()).await.expect("takes input");
+    screen.wait_for_text(&pane, "got:hi").await;
+    let shown = screen
+        .last
+        .as_ref()
+        .and_then(|update| update.output_read_at);
+    assert!(
+        shown.is_some_and(|read_at| read_at >= typed),
+        "the update showing the answer dates it: {shown:?}"
+    );
+
+    let stats = pane.stats();
+    assert_eq!(stats.input_bytes, 3, "{stats:?}");
+    assert!(
+        stats.output_bytes >= "readygot:hi".len() as u64,
+        "{stats:?}"
+    );
+    assert_eq!(stats.input_latency.count, 1, "{stats:?}");
+    assert!(stats.input_latency.max < TIMEOUT, "{stats:?}");
+    pane.close().await;
+}
+
 /// Types `count` characters into `pane`, whose terminal echoes them, and returns how
 /// long each took to show up on its screen, as a client sees it.
 async fn echo_latencies(pane: &Pane, count: usize) -> Vec<Duration> {

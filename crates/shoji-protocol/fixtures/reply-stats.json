@@ -1,0 +1,33 @@
+{
+  "reply": {
+    "requestId": "13",
+    "stats": {
+      "panes": [
+        {
+          "paneId": "7",
+          "outputBytes": "1048576",
+          "inputBytes": "312",
+          "inputLatency": {
+            "count": "40",
+            "p50Nanos": "18000",
+            "p99Nanos": "52000",
+            "maxNanos": "61250"
+          }
+        }
+      ],
+      "clients": [
+        {
+          "connection": "3",
+          "clientName": "shoji-app",
+          "screenUpdates": "950",
+          "outputLatency": {
+            "count": "950",
+            "p50Nanos": "96000",
+            "p99Nanos": "288000",
+            "maxNanos": "1210000"
+          }
+        }
+      ]
+    }
+  }
+}
