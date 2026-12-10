@@ -88,6 +88,7 @@ message Request {
     CapturePane capture_pane = 10;
     FetchRows fetch_rows = 11;
     GetStats get_stats = 12;
+    ScreenShown screen_shown = 13;
   }
 }
 
@@ -253,6 +254,19 @@ message ResizePane {
 // row. Attaching twice is the same as attaching once.
 message Attach {
   uint64 pane_id = 1;
+  // Whether the client paces the updates: after each round of events, the daemon sends
+  // no more until the client says with `ScreenShown` that it has shown them. Changes
+  // meanwhile wait in the pane and come in the next round. A client that draws, such as
+  // the app, sets it, so a pane printing as fast as it can costs one update per frame
+  // drawn, not one per chunk of output.
+  bool paced = 2;
+}
+
+// Tells the daemon the client has shown the pane's latest events, so a paced attachment
+// (see `Attach`) can send the next. Saying it more than once before the next round is
+// the same as saying it once. Succeeds whether or not the client is attached.
+message ScreenShown {
+  uint64 pane_id = 1;
 }
 
 // Stops the events `Attach` started. Succeeds if the client wasn't attached.
@@ -390,7 +404,8 @@ message ClientStats {
   // Screen updates sent to the client. Each brings one pane's screen up to date,
   // however much output came in since the last.
   uint64 screen_updates = 3;
-  // From reading a pane's output to writing the update that shows it to the client's
+  // From reading a pane's output, or from the client being ready for it if that came
+  // later (see `Attach.paced`), to writing the update that shows it to the client's
   // socket. It grows when the client reads slowly.
   Latency output_latency = 4;
 }

@@ -15,9 +15,9 @@ use shoji_protocol::{
     Cursor, CursorPosition, CursorShape, DaemonHello, DaemonMessage, Detach, Done, Error,
     ErrorCode, Event, ExitStatus, FetchRows, FrameReader, GetStats, GridSize, KeyAction, KeyEvent,
     KillPane, KillSession, Latency, ListSessions, Modifiers, PROTOCOL_VERSION, Pane, PaneExited,
-    PaneSpec, PaneStats, Reply, Request, ResizePane, Row, Rows, ScreenRow, ScreenUpdate, SendInput,
-    Session, SessionList, Stats, Style, StyleRun, TitleChanged, Underline, client_message,
-    daemon_message, event, exit_status, reply, request, send_input, write_frame,
+    PaneSpec, PaneStats, Reply, Request, ResizePane, Row, Rows, ScreenRow, ScreenShown,
+    ScreenUpdate, SendInput, Session, SessionList, Stats, Style, StyleRun, TitleChanged, Underline,
+    client_message, daemon_message, event, exit_status, reply, request, send_input, write_frame,
 };
 
 /// A sample message, from one side or the other.
@@ -280,7 +280,13 @@ fn pane_samples() -> Vec<(&'static str, Sample)> {
     vec![
         (
             "request-attach",
-            request(6, B::Attach(Attach { pane_id: 7 })),
+            request(
+                6,
+                B::Attach(Attach {
+                    pane_id: 7,
+                    paced: true,
+                }),
+            ),
         ),
         (
             "request-detach",
@@ -318,6 +324,10 @@ fn pane_samples() -> Vec<(&'static str, Sample)> {
             ),
         ),
         ("request-get-stats", request(13, B::GetStats(GetStats {}))),
+        (
+            "request-screen-shown",
+            request(14, B::ScreenShown(ScreenShown { pane_id: 7 })),
+        ),
     ]
 }
 

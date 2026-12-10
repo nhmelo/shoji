@@ -7,7 +7,7 @@ use crate::ProtocolVersion;
 /// Bump `minor` when adding to the schema, and `major` (with a new `shoji.vN` package)
 /// for any change that isn't an addition. See the compatibility rules at the top of
 /// `shoji.proto`.
-pub const PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion { major: 1, minor: 4 };
+pub const PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion { major: 1, minor: 5 };
 
 impl ProtocolVersion {
     /// Whether a side speaking `self` can talk to one speaking `other`: their major

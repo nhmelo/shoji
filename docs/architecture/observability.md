@@ -58,9 +58,11 @@ counts:
 - **Per pane:** bytes read from its program and written to it, and input latency: from
   input reaching the pane to its last byte being written to the PTY.
 - **Per client:** screen updates sent, and output latency: from reading a pane's output to
-  writing the update that shows it to the client's socket. A client that reads slowly
-  shows up here as growing latency; updates are coalesced, never dropped, so there are no
-  drops to count.
+  writing the update that shows it to the client's socket. For a paced attachment, which
+  waits for the client to show each update, the latency runs from the later of the read
+  and the client being ready, so it measures the daemon and not the client's frame rate.
+  A client that reads slowly shows up as growing latency; updates are coalesced, never
+  dropped, so there are no drops to count.
 
 The app's frame times come from its signposts ([rendering-metal](../swift/rendering-metal.md)).
 

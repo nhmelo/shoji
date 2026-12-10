@@ -51,7 +51,12 @@ These hold everywhere. Code that violates one is a design bug.
 child writes ─► PTY ─► shojid reads in chunks ─► libghostty-vt updates terminal state
    ─► dirty regions coalesced per client ─► encoded snapshot/diff ─► socket
    ─► app decodes off main thread ─► ScreenSnapshot ─► Metal renderer at next display frame
+   ─► "screen shown" ─► shojid sends the next update
 ```
+The app's attachment is paced: after each update the daemon waits for the app to say it
+drew it, so a pane printing as fast as it can costs one screen read and one update per
+frame, and none while the window isn't drawing. Scripts and agents attach unpaced and get
+updates as fast as they read them.
 
 **Input (keyboard → program):**
 ```
@@ -76,7 +81,7 @@ Output is read in chunks and fed to the terminal, whose replies go back to the P
 is written as soon as the PTY takes it, never behind output. The screen isn't read per
 chunk: a client asks for the rows changed since the [screen version](glossary.md) it last
 saw and gets their current contents, so updates coalesce and nothing queues up for a slow
-client. The pane's task is supervised: an error or panic is logged, the pane is marked
+client, or for a paced one between frames. The pane's task is supervised: an error or panic is logged, the pane is marked
 failed and its process group killed, and the daemon carries on.
 
 **Processes.** A pane's program runs as the leader of a new session with the PTY as its

@@ -13,6 +13,8 @@ import TerminalRendering
 ///
 /// Screen updates become snapshots off the main thread, one per update the client
 /// hands over; a store that falls behind gets fewer, merged updates, never a backlog.
+/// The daemon paces the pane on show to the view: after each update it sends no more
+/// until the view says with ``screenDrawn()`` that it drew it.
 ///
 /// The view tells the store its size in cells with ``fit(_:)``; the pane on show is
 /// resized to it once the size settles, and new sessions start at it. It scrolls the
@@ -59,6 +61,8 @@ public final class WorkspaceStore {
     @ObservationIgnored private var fetching: Task<Void, Never>?
     /// Whether the last fetch failed, so the next waits for something to change.
     @ObservationIgnored private var fetchFailed = false
+    /// Whether an update of the pane on show was taken since the view last drew.
+    @ObservationIgnored private var updateUndrawn = false
 
     /// Creates a store that mirrors the daemon `client` connects to. It does nothing
     /// until ``start()``.
@@ -253,6 +257,19 @@ public final class WorkspaceStore {
         scrollToBottom()
     }
 
+    /// Tells the daemon the view drew the latest screen of the pane on show, so it sends
+    /// the next update. The view calls it after each frame it draws; it does nothing if
+    /// no update was taken since the last call.
+    public func screenDrawn() {
+        guard updateUndrawn, let shownPane else { return }
+        updateUndrawn = false
+        Task {
+            // Failing only when the daemon is gone; attaching again on reconnecting starts
+            // the updates afresh.
+            _ = try? await client.send(.screenShown(.with { $0.paneID = shownPane.rawValue }))
+        }
+    }
+
     /// Scrolls the pane on show by `rows` rows, fractions included: positive goes back
     /// through the scrollback toward older rows. Scrolling stops at the oldest row the
     /// pane keeps, and at the bottom, where the view follows the screen again.
@@ -351,6 +368,7 @@ public final class WorkspaceStore {
         _ snapshot: ScreenSnapshot, history: RowHistory, of pane: PaneID, size: GridSize
     ) -> Bool {
         guard pane == shownPane else { return false }
+        updateUndrawn = true
         scrollback.show(snapshot, history: history)
         fetchFailed = false
         showScrollback()
@@ -450,7 +468,12 @@ public final class WorkspaceStore {
     }
 
     private func attach(_ pane: PaneID) async throws {
-        let result = try await client.send(.attach(.with { $0.paneID = pane.rawValue }))
+        let result = try await client.send(
+            .attach(
+                .with {
+                    $0.paneID = pane.rawValue
+                    $0.paced = true
+                }))
         guard case .done = result else { unexpected(result, for: "attaching to a pane") }
     }
 

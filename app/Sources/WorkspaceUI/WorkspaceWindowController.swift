@@ -76,10 +76,11 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
         for task in observing { task.cancel() }
     }
 
-    /// Follows the store: draws each new screen and scroll position, and keeps the title
-    /// and status current.
+    /// Follows the store: draws each new screen and scroll position, tells the store when
+    /// it was drawn, and keeps the title and status current.
     private func observe() {
         let store = store
+        renderer.frameDrawn = { store.screenDrawn() }
         observing.append(
             Task { [renderer] in
                 var shown: Int?

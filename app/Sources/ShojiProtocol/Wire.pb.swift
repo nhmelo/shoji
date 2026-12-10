@@ -526,6 +526,14 @@ public nonisolated struct WireRequest: Sendable {
     set {body = .getStats(newValue)}
   }
 
+  public var screenShown: WireScreenShown {
+    get {
+      if case .screenShown(let v)? = body {return v}
+      return WireScreenShown()
+    }
+    set {body = .screenShown(newValue)}
+  }
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public nonisolated enum OneOf_Body: Equatable, Sendable {
@@ -540,6 +548,7 @@ public nonisolated struct WireRequest: Sendable {
     case capturePane(WireCapturePane)
     case fetchRows(WireFetchRows)
     case getStats(WireGetStats)
+    case screenShown(WireScreenShown)
 
   }
 
@@ -964,6 +973,28 @@ public nonisolated struct WireAttach: Sendable {
 
   public var paneID: UInt64 = 0
 
+  /// Whether the client paces the updates: after each round of events, the daemon sends
+  /// no more until the client says with `ScreenShown` that it has shown them. Changes
+  /// meanwhile wait in the pane and come in the next round. A client that draws, such as
+  /// the app, sets it, so a pane printing as fast as it can costs one update per frame
+  /// drawn, not one per chunk of output.
+  public var paced: Bool = false
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Tells the daemon the client has shown the pane's latest events, so a paced attachment
+/// (see `Attach`) can send the next. Saying it more than once before the next round is
+/// the same as saying it once. Succeeds whether or not the client is attached.
+public nonisolated struct WireScreenShown: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var paneID: UInt64 = 0
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -1281,7 +1312,8 @@ public nonisolated struct WireClientStats: Sendable {
   /// however much output came in since the last.
   public var screenUpdates: UInt64 = 0
 
-  /// From reading a pane's output to writing the update that shows it to the client's
+  /// From reading a pane's output, or from the client being ready for it if that came
+  /// later (see `Attach.paced`), to writing the update that shows it to the client's
   /// socket. It grows when the client reads slowly.
   public var outputLatency: WireLatency {
     get {_outputLatency ?? WireLatency()}
@@ -1890,7 +1922,7 @@ nonisolated extension WireDaemonHello: SwiftProtobuf.Message, SwiftProtobuf._Mes
 
 nonisolated extension WireRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Request"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{3}list_sessions\0\u{3}create_session\0\u{3}kill_session\0\u{3}kill_pane\0\u{3}resize_pane\0\u{1}attach\0\u{1}detach\0\u{3}send_input\0\u{3}capture_pane\0\u{3}fetch_rows\0\u{3}get_stats\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{3}list_sessions\0\u{3}create_session\0\u{3}kill_session\0\u{3}kill_pane\0\u{3}resize_pane\0\u{1}attach\0\u{1}detach\0\u{3}send_input\0\u{3}capture_pane\0\u{3}fetch_rows\0\u{3}get_stats\0\u{3}screen_shown\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2042,6 +2074,19 @@ nonisolated extension WireRequest: SwiftProtobuf.Message, SwiftProtobuf._Message
           self.body = .getStats(v)
         }
       }()
+      case 13: try {
+        var v: WireScreenShown?
+        var hadOneofValue = false
+        if let current = self.body {
+          hadOneofValue = true
+          if case .screenShown(let m) = current {v = m; self.body = nil}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.body = .screenShown(v)
+        }
+      }()
       default: break
       }
     }
@@ -2099,6 +2144,10 @@ nonisolated extension WireRequest: SwiftProtobuf.Message, SwiftProtobuf._Message
     case .getStats?: try {
       guard case .getStats(let v)? = self.body else { preconditionFailure() }
       try visitor.visitSingularMessageField(value: v, fieldNumber: 12)
+    }()
+    case .screenShown?: try {
+      guard case .screenShown(let v)? = self.body else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 13)
     }()
     case nil: break
     }
@@ -2833,6 +2882,41 @@ nonisolated extension WireResizePane: SwiftProtobuf.Message, SwiftProtobuf._Mess
 
 nonisolated extension WireAttach: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Attach"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}pane_id\0\u{1}paced\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularUInt64Field(value: &self.paneID) }()
+      case 2: try { try decoder.decodeSingularBoolField(value: &self.paced) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.paneID != 0 {
+      try visitor.visitSingularUInt64Field(value: self.paneID, fieldNumber: 1)
+    }
+    if self.paced != false {
+      try visitor.visitSingularBoolField(value: self.paced, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: WireAttach, rhs: WireAttach) -> Bool {
+    if lhs.paneID != rhs.paneID {return false}
+    if lhs.paced != rhs.paced {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension WireScreenShown: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ScreenShown"
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}pane_id\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
@@ -2854,7 +2938,7 @@ nonisolated extension WireAttach: SwiftProtobuf.Message, SwiftProtobuf._MessageI
     try unknownFields.traverse(visitor: &visitor)
   }
 
-  public static func ==(lhs: WireAttach, rhs: WireAttach) -> Bool {
+  public static func ==(lhs: WireScreenShown, rhs: WireScreenShown) -> Bool {
     if lhs.paneID != rhs.paneID {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true

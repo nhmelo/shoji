@@ -2,7 +2,8 @@
   "request": {
     "id": "6",
     "attach": {
-      "paneId": "7"
+      "paneId": "7",
+      "paced": true
     }
   }
 }

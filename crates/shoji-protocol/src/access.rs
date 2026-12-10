@@ -26,7 +26,8 @@ impl Body {
             | Self::Detach(_)
             | Self::CapturePane(_)
             | Self::FetchRows(_)
-            | Self::GetStats(_) => Access::Read,
+            | Self::GetStats(_)
+            | Self::ScreenShown(_) => Access::Read,
             Self::SendInput(_) => Access::Input,
             Self::CreateSession(_)
             | Self::KillSession(_)

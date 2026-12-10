@@ -83,7 +83,7 @@ pub struct Request {
     /// Chosen by the client; unique among the client's requests still awaiting a reply.
     #[prost(uint64, tag = "1")]
     pub id: u64,
-    #[prost(oneof = "request::Body", tags = "2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12")]
+    #[prost(oneof = "request::Body", tags = "2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13")]
     pub body: ::core::option::Option<request::Body>,
 }
 /// Nested message and enum types in `Request`.
@@ -112,6 +112,8 @@ pub mod request {
         FetchRows(super::FetchRows),
         #[prost(message, tag = "12")]
         GetStats(super::GetStats),
+        #[prost(message, tag = "13")]
+        ScreenShown(super::ScreenShown),
     }
 }
 /// The daemon's answer to one request.
@@ -303,6 +305,21 @@ pub struct ResizePane {
 pub struct Attach {
     #[prost(uint64, tag = "1")]
     pub pane_id: u64,
+    /// Whether the client paces the updates: after each round of events, the daemon sends
+    /// no more until the client says with `ScreenShown` that it has shown them. Changes
+    /// meanwhile wait in the pane and come in the next round. A client that draws, such as
+    /// the app, sets it, so a pane printing as fast as it can costs one update per frame
+    /// drawn, not one per chunk of output.
+    #[prost(bool, tag = "2")]
+    pub paced: bool,
+}
+/// Tells the daemon the client has shown the pane's latest events, so a paced attachment
+/// (see `Attach`) can send the next. Saying it more than once before the next round is
+/// the same as saying it once. Succeeds whether or not the client is attached.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ScreenShown {
+    #[prost(uint64, tag = "1")]
+    pub pane_id: u64,
 }
 /// Stops the events `Attach` started. Succeeds if the client wasn't attached.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
@@ -472,7 +489,8 @@ pub struct ClientStats {
     /// however much output came in since the last.
     #[prost(uint64, tag = "3")]
     pub screen_updates: u64,
-    /// From reading a pane's output to writing the update that shows it to the client's
+    /// From reading a pane's output, or from the client being ready for it if that came
+    /// later (see `Attach.paced`), to writing the update that shows it to the client's
     /// socket. It grows when the client reads slowly.
     #[prost(message, optional, tag = "4")]
     pub output_latency: ::core::option::Option<Latency>,
@@ -801,11 +819,17 @@ impl serde::Serialize for Attach {
         if self.pane_id != 0 {
             len += 1;
         }
+        if self.paced {
+            len += 1;
+        }
         let mut struct_ser = serializer.serialize_struct("shoji.v1.Attach", len)?;
         if self.pane_id != 0 {
             #[allow(clippy::needless_borrow)]
             #[allow(clippy::needless_borrows_for_generic_args)]
             struct_ser.serialize_field("paneId", ToString::to_string(&self.pane_id).as_str())?;
+        }
+        if self.paced {
+            struct_ser.serialize_field("paced", &self.paced)?;
         }
         struct_ser.end()
     }
@@ -819,11 +843,13 @@ impl<'de> serde::Deserialize<'de> for Attach {
         const FIELDS: &[&str] = &[
             "pane_id",
             "paneId",
+            "paced",
         ];
 
         #[allow(clippy::enum_variant_names)]
         enum GeneratedField {
             PaneId,
+            Paced,
         }
         impl<'de> serde::Deserialize<'de> for GeneratedField {
             fn deserialize<D>(deserializer: D) -> std::result::Result<GeneratedField, D::Error>
@@ -846,6 +872,7 @@ impl<'de> serde::Deserialize<'de> for Attach {
                     {
                         match value {
                             "paneId" | "pane_id" => Ok(GeneratedField::PaneId),
+                            "paced" => Ok(GeneratedField::Paced),
                             _ => Err(serde::de::Error::unknown_field(value, FIELDS)),
                         }
                     }
@@ -866,6 +893,7 @@ impl<'de> serde::Deserialize<'de> for Attach {
                     V: serde::de::MapAccess<'de>,
             {
                 let mut pane_id__ = None;
+                let mut paced__ = None;
                 while let Some(k) = map_.next_key()? {
                     match k {
                         GeneratedField::PaneId => {
@@ -876,10 +904,17 @@ impl<'de> serde::Deserialize<'de> for Attach {
                                 Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
                             ;
                         }
+                        GeneratedField::Paced => {
+                            if paced__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("paced"));
+                            }
+                            paced__ = Some(map_.next_value()?);
+                        }
                     }
                 }
                 Ok(Attach {
                     pane_id: pane_id__.unwrap_or_default(),
+                    paced: paced__.unwrap_or_default(),
                 })
             }
         }
@@ -4956,6 +4991,9 @@ impl serde::Serialize for Request {
                 request::Body::GetStats(v) => {
                     struct_ser.serialize_field("getStats", v)?;
                 }
+                request::Body::ScreenShown(v) => {
+                    struct_ser.serialize_field("screenShown", v)?;
+                }
             }
         }
         struct_ser.end()
@@ -4989,6 +5027,8 @@ impl<'de> serde::Deserialize<'de> for Request {
             "fetchRows",
             "get_stats",
             "getStats",
+            "screen_shown",
+            "screenShown",
         ];
 
         #[allow(clippy::enum_variant_names)]
@@ -5005,6 +5045,7 @@ impl<'de> serde::Deserialize<'de> for Request {
             CapturePane,
             FetchRows,
             GetStats,
+            ScreenShown,
         }
         impl<'de> serde::Deserialize<'de> for GeneratedField {
             fn deserialize<D>(deserializer: D) -> std::result::Result<GeneratedField, D::Error>
@@ -5038,6 +5079,7 @@ impl<'de> serde::Deserialize<'de> for Request {
                             "capturePane" | "capture_pane" => Ok(GeneratedField::CapturePane),
                             "fetchRows" | "fetch_rows" => Ok(GeneratedField::FetchRows),
                             "getStats" | "get_stats" => Ok(GeneratedField::GetStats),
+                            "screenShown" | "screen_shown" => Ok(GeneratedField::ScreenShown),
                             _ => Err(serde::de::Error::unknown_field(value, FIELDS)),
                         }
                     }
@@ -5144,6 +5186,13 @@ impl<'de> serde::Deserialize<'de> for Request {
                                 return Err(serde::de::Error::duplicate_field("getStats"));
                             }
                             body__ = map_.next_value::<::std::option::Option<_>>()?.map(request::Body::GetStats)
+;
+                        }
+                        GeneratedField::ScreenShown => {
+                            if body__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("screenShown"));
+                            }
+                            body__ = map_.next_value::<::std::option::Option<_>>()?.map(request::Body::ScreenShown)
 ;
                         }
                     }
@@ -5663,6 +5712,102 @@ impl<'de> serde::Deserialize<'de> for ScreenRow {
             }
         }
         deserializer.deserialize_struct("shoji.v1.ScreenRow", FIELDS, GeneratedVisitor)
+    }
+}
+impl serde::Serialize for ScreenShown {
+    #[allow(deprecated)]
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeStruct;
+        let mut len = 0;
+        if self.pane_id != 0 {
+            len += 1;
+        }
+        let mut struct_ser = serializer.serialize_struct("shoji.v1.ScreenShown", len)?;
+        if self.pane_id != 0 {
+            #[allow(clippy::needless_borrow)]
+            #[allow(clippy::needless_borrows_for_generic_args)]
+            struct_ser.serialize_field("paneId", ToString::to_string(&self.pane_id).as_str())?;
+        }
+        struct_ser.end()
+    }
+}
+impl<'de> serde::Deserialize<'de> for ScreenShown {
+    #[allow(deprecated)]
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        const FIELDS: &[&str] = &[
+            "pane_id",
+            "paneId",
+        ];
+
+        #[allow(clippy::enum_variant_names)]
+        enum GeneratedField {
+            PaneId,
+        }
+        impl<'de> serde::Deserialize<'de> for GeneratedField {
+            fn deserialize<D>(deserializer: D) -> std::result::Result<GeneratedField, D::Error>
+            where
+                D: serde::Deserializer<'de>,
+            {
+                struct GeneratedVisitor;
+
+                impl serde::de::Visitor<'_> for GeneratedVisitor {
+                    type Value = GeneratedField;
+
+                    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                        write!(formatter, "expected one of: {:?}", &FIELDS)
+                    }
+
+                    #[allow(unused_variables)]
+                    fn visit_str<E>(self, value: &str) -> std::result::Result<GeneratedField, E>
+                    where
+                        E: serde::de::Error,
+                    {
+                        match value {
+                            "paneId" | "pane_id" => Ok(GeneratedField::PaneId),
+                            _ => Err(serde::de::Error::unknown_field(value, FIELDS)),
+                        }
+                    }
+                }
+                deserializer.deserialize_identifier(GeneratedVisitor)
+            }
+        }
+        struct GeneratedVisitor;
+        impl<'de> serde::de::Visitor<'de> for GeneratedVisitor {
+            type Value = ScreenShown;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("struct shoji.v1.ScreenShown")
+            }
+
+            fn visit_map<V>(self, mut map_: V) -> std::result::Result<ScreenShown, V::Error>
+                where
+                    V: serde::de::MapAccess<'de>,
+            {
+                let mut pane_id__ = None;
+                while let Some(k) = map_.next_key()? {
+                    match k {
+                        GeneratedField::PaneId => {
+                            if pane_id__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("paneId"));
+                            }
+                            pane_id__ = 
+                                Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
+                            ;
+                        }
+                    }
+                }
+                Ok(ScreenShown {
+                    pane_id: pane_id__.unwrap_or_default(),
+                })
+            }
+        }
+        deserializer.deserialize_struct("shoji.v1.ScreenShown", FIELDS, GeneratedVisitor)
     }
 }
 impl serde::Serialize for ScreenUpdate {

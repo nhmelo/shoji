@@ -218,8 +218,11 @@ impl Client {
     }
 
     async fn attach(&mut self, pane: u64) {
-        self.ok(request::Body::Attach(wire::Attach { pane_id: pane }))
-            .await;
+        self.ok(request::Body::Attach(wire::Attach {
+            pane_id: pane,
+            paced: false,
+        }))
+        .await;
     }
 
     async fn type_text(&mut self, pane: u64, text: &str) {
@@ -465,6 +468,45 @@ async fn stats_count_each_panes_bytes_and_each_clients_updates() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_paced_client_gets_more_only_once_it_has_shown_the_last() {
+    let daemon = TestDaemon::start();
+    let mut client = daemon.connect().await;
+    let session = client
+        .create("work", "read line; echo \"got:$line\"; sleep 1000")
+        .await;
+    let pane = pane_of(&session);
+    client
+        .ok(request::Body::Attach(wire::Attach {
+            pane_id: pane,
+            paced: true,
+        }))
+        .await;
+    let mut screen = Mirror::default();
+    screen.apply(client.next_event().await);
+
+    client.type_text(pane, "hi\r").await;
+    let answered = async {
+        while !client.capture(pane, 0).await.contains("got:hi") {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    timeout(TIMEOUT, answered)
+        .await
+        .expect("the program answers");
+    assert!(
+        client.events.is_empty(),
+        "nothing more until the client has shown the first update: {:?}",
+        client.events
+    );
+
+    let shown = || request::Body::ScreenShown(wire::ScreenShown { pane_id: pane });
+    client.ok(shown()).await;
+    client.ok(shown()).await;
+    screen.wait_for_text(&mut client, "got:hi").await;
+    daemon.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sessions_survive_their_client_disconnecting() {
     let daemon = TestDaemon::start();
     let mut first = daemon.connect().await;
@@ -574,7 +616,10 @@ async fn killing_is_idempotent_and_ends_the_session_with_its_last_pane() {
         .await;
     assert_eq!(code(&error), ErrorCode::PaneExited, "{error:?}");
     let error = client
-        .error(request::Body::Attach(wire::Attach { pane_id: 999 }))
+        .error(request::Body::Attach(wire::Attach {
+            pane_id: 999,
+            ..wire::Attach::default()
+        }))
         .await;
     assert_eq!(code(&error), ErrorCode::PaneNotFound);
     assert_eq!(error.details.get("pane").map(String::as_str), Some("999"));

@@ -62,7 +62,7 @@ actor FakeDaemonClient: DaemonClientProtocol {
         case .attach(let attach):
             guard pane(attach.paneID) != nil else { throw Self.error(.paneNotFound) }
             return .done(.init())
-        case .detach, .sendInput:
+        case .detach, .sendInput, .screenShown:
             return .done(.init())
         case .fetchRows(let fetch):
             guard let (session, index) = pane(fetch.paneID) else {
@@ -152,6 +152,16 @@ actor FakeDaemonClient: DaemonClientProtocol {
     /// The panes attached to, in order.
     var attached: [UInt64] {
         requests.compactMap { if case .attach(let attach) = $0 { attach.paneID } else { nil } }
+    }
+
+    /// Whether each attachment was paced, in order.
+    var pacedAttachments: [Bool] {
+        requests.compactMap { if case .attach(let attach) = $0 { attach.paced } else { nil } }
+    }
+
+    /// The panes the store said it had shown the latest updates of, in order.
+    var screensShown: [UInt64] {
+        requests.compactMap { if case .screenShown(let shown) = $0 { shown.paneID } else { nil } }
     }
 
     /// The panes detached from, in order.

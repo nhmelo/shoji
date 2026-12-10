@@ -33,6 +33,9 @@ public final class SurfaceRenderer {
         }
     }
 
+    /// Called on the main thread after each frame is handed to the GPU to present.
+    public var frameDrawn: (() -> Void)?
+
     private let frameRenderer: FrameRenderer
     /// Calls back at each refresh of the display the host view is on, while not paused.
     private var displayLink: CADisplayLink?
@@ -156,6 +159,7 @@ public final class SurfaceRenderer {
         renderSignposter.endInterval("Present", interval)
         needsDraw = false
         displayLink?.isPaused = true
+        frameDrawn?()
     }
 }
 

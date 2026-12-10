@@ -7,7 +7,7 @@ extension WireProtocolVersion {
     /// writes.
     public static let current = WireProtocolVersion.with {
         $0.major = 1
-        $0.minor = 4
+        $0.minor = 5
     }
 
     /// Whether a side speaking this version can talk to one speaking `other`: their major

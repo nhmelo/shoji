@@ -2,7 +2,7 @@
   "hello": {
     "version": {
       "major": 1,
-      "minor": 4
+      "minor": 5
     },
     "buildId": "0.1.0+e70ff51af28a"
   }

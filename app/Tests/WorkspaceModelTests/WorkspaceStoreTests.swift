@@ -134,6 +134,24 @@ struct WorkspaceStoreTests {
         try await eventually { lines == ["$ ls", "ok  "] }
     }
 
+    @Test func `the daemon hears once per update that the view drew it`() async throws {
+        try await showWork()
+        #expect(await daemon.pacedAttachments == [true])
+
+        store.screenDrawn()
+        try await eventually { await daemon.screensShown == [7] }
+        // Frames drawn for anything else, such as scrolling, don't say it again.
+        store.screenDrawn()
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(await daemon.screensShown == [7])
+
+        daemon.post(
+            .screenUpdated(update(pane: 7, size: size(2, 4), rows: [1: row("ok", columns: 4)])))
+        try await eventually { lines == ["$ ls", "ok  "] }
+        store.screenDrawn()
+        try await eventually { await daemon.screensShown == [7, 7] }
+    }
+
     @Test func `showing another pane detaches the last and ignores its late updates`() async throws
     {
         await daemon.addSession(id: 2, name: "logs", pane: 8, size: size(1, 3))

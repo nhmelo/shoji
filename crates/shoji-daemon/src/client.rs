@@ -7,7 +7,9 @@
 //! attached to has a task of its own that waits for the pane's screen to change and
 //! then sends what changed since its last update: when the client reads slowly, that
 //! task waits on the outbox while changes pile up in the pane as one update, so a slow
-//! client gets the latest screen, never a backlog.
+//! client gets the latest screen, never a backlog. A paced attachment also waits after
+//! each round for the client to say it has shown it, so a client that draws gets one
+//! update per frame however fast the pane changes.
 //!
 //! Each connection keeps its client's counters ([`ClientStats`]): an update that shows
 //! new output carries the time that output was read through the outbox, and the writer
@@ -28,7 +30,7 @@ use shoji_vt::{Cursor, GridSize, History};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use tracing::{debug, error, info};
@@ -245,17 +247,23 @@ impl Connection {
         // The attachment starts after the reply is queued, so the client hears that it's
         // attached before the pane's first update.
         let _ = self.outbox.send(reply.into()).await;
-        if let Some(pane) = attach {
+        if let Some((pane, paced)) = attach {
             let id = pane.id();
-            let task = tokio::spawn(forward(pane, self.outbox.clone(), Arc::clone(&self.stats)));
-            self.attachments.insert(id, Attachment(task));
+            let shown = Arc::new(Notify::new());
+            let task = tokio::spawn(forward(
+                pane,
+                self.outbox.clone(),
+                paced.then(|| Arc::clone(&shown)),
+                Arc::clone(&self.stats),
+            ));
+            self.attachments.insert(id, Attachment { task, shown });
         }
     }
 
     async fn carry_out(
         &mut self,
         body: request::Body,
-        attach: &mut Option<Arc<Pane>>,
+        attach: &mut Option<(Arc<Pane>, bool)>,
     ) -> Result<reply::Result, RequestError> {
         use request::Body;
 
@@ -299,15 +307,15 @@ impl Connection {
                     .map_err(|error| RequestError::from_pane(id, &error))?;
                 done
             }
-            Body::Attach(wire::Attach { pane_id }) => {
+            Body::Attach(wire::Attach { pane_id, paced }) => {
                 let id = PaneId(pane_id);
                 let pane = sessions.pane(id)?;
                 let attached = self
                     .attachments
                     .get(&id)
-                    .is_some_and(|attachment| !attachment.0.is_finished());
+                    .is_some_and(|attachment| !attachment.task.is_finished());
                 if !attached {
-                    *attach = Some(pane);
+                    *attach = Some((pane, paced));
                 }
                 done
             }
@@ -315,18 +323,14 @@ impl Connection {
                 self.attachments.remove(&PaneId(pane_id));
                 done
             }
+            Body::ScreenShown(wire::ScreenShown { pane_id }) => {
+                if let Some(attachment) = self.attachments.get(&PaneId(pane_id)) {
+                    attachment.shown.notify_one();
+                }
+                done
+            }
             Body::SendInput(send) => {
-                let id = PaneId(send.pane_id);
-                let pane = running_pane(sessions, id)?;
-                let result = match send.input {
-                    Some(wire::send_input::Input::Key(key)) => pane.send_key(key_event(key)?).await,
-                    Some(wire::send_input::Input::Text(text)) => {
-                        pane.write(text.into_bytes()).await
-                    }
-                    Some(wire::send_input::Input::Paste(text)) => pane.paste(text).await,
-                    None => return Err(RequestError::invalid("the input is missing")),
-                };
-                result.map_err(|error| RequestError::from_pane(id, &error))?;
+                self.send_input(send).await?;
                 done
             }
             Body::CapturePane(capture) => {
@@ -354,6 +358,18 @@ impl Connection {
             }
             Body::GetStats(wire::GetStats {}) => Ok(reply::Result::Stats(self.stats())),
         }
+    }
+
+    async fn send_input(&self, send: wire::SendInput) -> Result<(), RequestError> {
+        let id = PaneId(send.pane_id);
+        let pane = running_pane(&self.shared.sessions, id)?;
+        let result = match send.input {
+            Some(wire::send_input::Input::Key(key)) => pane.send_key(key_event(key)?).await,
+            Some(wire::send_input::Input::Text(text)) => pane.write(text.into_bytes()).await,
+            Some(wire::send_input::Input::Paste(text)) => pane.paste(text).await,
+            None => return Err(RequestError::invalid("the input is missing")),
+        };
+        result.map_err(|error| RequestError::from_pane(id, &error))
     }
 
     /// Every pane's and connected client's counters.
@@ -401,23 +417,39 @@ fn running_pane(sessions: &Sessions, id: PaneId) -> Result<Arc<Pane>, RequestErr
     }
 }
 
-/// The task sending one attached pane's events to the client. It stops when dropped.
-struct Attachment(JoinHandle<()>);
+/// One attached pane: the task sending its events to the client, which stops when this
+/// is dropped.
+struct Attachment {
+    task: JoinHandle<()>,
+    /// Told when the client has shown the pane's latest events. Only a paced
+    /// attachment's task waits for it.
+    shown: Arc<Notify>,
+}
 
 impl Drop for Attachment {
     fn drop(&mut self) {
-        self.0.abort();
+        self.task.abort();
     }
 }
 
 /// Sends `pane`'s events to `outbox` until the pane closes or the client goes away,
-/// counting screen updates in `client`'s stats.
-async fn forward(pane: Arc<Pane>, outbox: mpsc::Sender<Outgoing>, client: Arc<ClientStats>) {
+/// counting screen updates in `client`'s stats. With `shown`, the attachment is paced:
+/// after each round of events it waits to be told the client has shown them.
+///
+/// Output latency runs from the later of reading the output and the client being ready
+/// for it, so it measures the daemon, not the client's pace.
+async fn forward(
+    pane: Arc<Pane>,
+    outbox: mpsc::Sender<Outgoing>,
+    shown: Option<Arc<Notify>>,
+    client: Arc<ClientStats>,
+) {
     let id = pane.id();
     let mut changes = pane.subscribe();
     let mut version = ScreenVersion::default();
-    let mut shown: Option<(GridSize, Cursor, History)> = None;
+    let mut on_screen: Option<(GridSize, Cursor, History)> = None;
     let mut exit_sent = false;
+    let mut ready_at = Instant::now();
     loop {
         // Marking the change seen before reading the screen means a change made while
         // reading wakes the next round rather than being missed.
@@ -428,8 +460,8 @@ async fn forward(pane: Arc<Pane>, outbox: mpsc::Sender<Outgoing>, client: Arc<Cl
         version = update.version;
         let mut messages = Vec::new();
         let state = (update.size, update.cursor, update.history);
-        if !update.rows.is_empty() || shown != Some(state) {
-            shown = Some(state);
+        if !update.rows.is_empty() || on_screen != Some(state) {
+            on_screen = Some(state);
             screen_updates(id, &update, &mut messages);
             client.screen_updates.fetch_add(1, Ordering::Relaxed);
         }
@@ -446,7 +478,9 @@ async fn forward(pane: Arc<Pane>, outbox: mpsc::Sender<Outgoing>, client: Arc<Cl
                 status: Some(wire_exit_status(status)),
             }));
         }
+        let sent_any = !messages.is_empty();
         let last = messages.len().saturating_sub(1);
+        let output_read_at = update.output_read_at.map(|read_at| read_at.max(ready_at));
         for (index, message) in messages.into_iter().enumerate() {
             let message = Outgoing {
                 message: wire::DaemonMessage {
@@ -454,11 +488,17 @@ async fn forward(pane: Arc<Pane>, outbox: mpsc::Sender<Outgoing>, client: Arc<Cl
                         event: Some(message),
                     })),
                 },
-                shows_output_read_at: update.output_read_at.filter(|_| index == last),
+                shows_output_read_at: output_read_at.filter(|_| index == last),
             };
             if outbox.send(message).await.is_err() {
                 return;
             }
+        }
+        // If the pane closes meanwhile, the client's next `ScreenShown` or detaching
+        // ends the wait.
+        if let (Some(shown), true) = (&shown, sent_any) {
+            shown.notified().await;
+            ready_at = Instant::now();
         }
         if changes.changed().await.is_err() {
             return;

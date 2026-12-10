@@ -36,6 +36,7 @@ calls `resize(to:scale:)`.
 ### 1. Drive frames from the display, draw only when needed
 - Use the host view's display link (`NSView.displayLink(target:selector:)`) and draw into `layer.nextDrawable()`, so frames align with the refresh of whichever display the view is on, including 120 Hz ProMotion. Not `CAMetalDisplayLink`: in a real window it gave three frames, then none for about a second (its drawables weren't returned), so scrolling updated about once a second.
 - **Render only when something changed** (new snapshot, scroll offset, cursor blink, selection). An idle terminal draws nothing.
+- **Take updates at the rate you draw them.** The renderer calls `frameDrawn` after each frame, and the window controller passes it to `WorkspaceStore.screenDrawn()`, which tells the daemon the screen was shown so it sends the next update. Without it, a pane printing as fast as it could sent the app about 11,000 updates a second, nearly all never drawn: the daemon and the app each used nearly two cores, and output went through at 46 MiB/s. Paced, the app took one update per refresh, used 0.07 cores, and output went through at 195 MiB/s.
 
 ### 2. Zero allocations in steady state
 - Create **pipeline states, samplers and other long-lived objects at startup**. Never compile shaders on the frame path.
@@ -117,6 +118,13 @@ gliding, 109 of the 126 gaps between them exactly one refresh, the rest between 
 glides; no hitches; no frame skipped for a drawable or a GPU slot. Encoding took 0.04 ms
 median, 1.2 ms at most. Trackpad gestures weren't measured (no trackpad to hand; the
 automation's events are wheel notches).
+
+**Under a flood** (release app, 100 × 30 cells, 1600 × 1000 pixels on a 60 Hz display,
+Metal System Trace and `os_signpost`, a pane printing the system word list as fast as it
+can): 636 frames in 10.6 s, every one presented one refresh after the last (16.67 ms
+median, 16.83 ms at most). Per frame on the main thread: `Build` 0.014 ms, `Encode` 0.040
+ms, `Present` 0.011 ms (medians; together under 0.1 ms at p99). GPU time 0.032 ms per
+frame.
 
 The signposts to read a scroll by: `Scroll` (each event, with its rows and phases) and
 `Offset` (each new position handed to the renderer) in category `input`; `Build`, `Encode`,
