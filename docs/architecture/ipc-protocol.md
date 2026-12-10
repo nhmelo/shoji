@@ -72,11 +72,15 @@ Treat every change to it as an API change.
 - **Names.** No two sessions share a name; creating one with a name in use is
   `ERROR_CODE_NAME_TAKEN`, and the name is free again once its session ends. A session
   created without a name is named by its id, so a name of only digits is
-  `ERROR_CODE_INVALID_REQUEST`.
+  `ERROR_CODE_INVALID_REQUEST`, as is one over 256 bytes or with control characters.
 - **Events.** After `Attach`'s reply, the client gets the pane's events: a `ScreenUpdate`
   when rows, the cursor or the size change (all rows the first time), `TitleChanged`
-  (also on attach, if the program set a title), and `PaneExited` (also on attach, if it
-  already exited). A slow client gets the latest screen, never a backlog.
+  (also on attach, if the program set a title), `PaneExited` (also on attach, if it
+  already exited), and last `PaneClosed`, once the pane is killed or fails. A slow client
+  gets the latest screen, never a backlog. Attaching again starts over with every row.
+- **Pacing.** A client that draws attaches with `paced`: after each round of events the
+  daemon waits for its `ScreenShown` before sending more, so a flooding pane costs one
+  update per frame drawn. A repeated `ScreenShown` before the next round counts once.
 
 ### Changing the protocol
 

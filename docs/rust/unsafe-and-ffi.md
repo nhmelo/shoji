@@ -16,8 +16,8 @@ Only these crates/modules may contain `unsafe` (update this list when it changes
 | Location | Why |
 |---|---|
 | `shoji-vt-sys` | Raw bindings to libghostty (generated, no logic); its link tests call the C API directly |
-| `shoji-vt::{ffi, terminal, render, key}` | Safe wrapper over `shoji-vt-sys`: object ownership and result codes, the terminal and its callbacks, reading the screen, encoding keys |
-| `shoji-daemon::pty` | Setting up a pane's program between `fork` and `exec` (new session, controlling terminal), registering the PTY master with tokio, marking inherited descriptors close-on-exec, naming the foreground job with `proc_name` |
+| `shoji-vt::{ffi, terminal, render, history, key}` | Safe wrapper over `shoji-vt-sys`: object ownership and result codes, the terminal and its callbacks, reading the screen, numbering rows and reading history through tracked references and viewport scrolling, encoding keys |
+| `shoji-daemon::pty` | Setting up a pane's program between `fork` and `exec` (new session, controlling terminal), registering the PTY master with tokio, marking inherited descriptors close-on-exec and closing leaked ones in the child, naming the foreground job with `proc_name` |
 | `shoji-daemon::account` | Reading the user's entry (login shell, home) from the user database with `getpwuid_r` |
 
 The workspace denies `unsafe_code` everywhere (see [tooling.md](tooling.md)). A designated
@@ -71,7 +71,9 @@ documentation guarantees it, and cite that guarantee in a `// SAFETY:` comment o
 - Terminal data is **bytes**, not text. Keep it as `&[u8]` until something needs text.
 
 ### 8. PTY and process specifics
-- Set `O_CLOEXEC` on every fd the daemon opens, so children don't inherit daemon fds.
+- Set `O_CLOEXEC` on every fd the daemon opens, so children don't inherit daemon fds. On
+  macOS, std's pipes and accepted sockets only get it in a second call, so a fork on
+  another thread can catch one without it; the child closes those before `exec`.
 - Between `fork` and `exec`, only async-signal-safe operations (no allocation, no locks, no logging). Prefer `posix_spawn`-style APIs or a well-reviewed crate that handles this.
 - Reap children (`SIGCHLD` / `waitpid`) so they don't become zombies; the pane's exit status comes from here.
 

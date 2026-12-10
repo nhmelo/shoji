@@ -223,7 +223,20 @@ impl RotatingFile {
 
     /// Shifts `<path>.N` to `<path>.N+1`, dropping the oldest, moves the current file to
     /// `<path>.1`, and starts an empty one.
+    ///
+    /// The empty file is made first, under a temporary name, so a failure to make it
+    /// (such as running out of descriptors) leaves every file as it was and the current
+    /// one still being written.
     fn rotate(&mut self) -> io::Result<()> {
+        let mut fresh_path = self.path.clone().into_os_string();
+        fresh_path.push(".new");
+        let fresh_path = PathBuf::from(fresh_path);
+        let fresh = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&fresh_path)?;
         for n in (1..self.kept).rev() {
             match fs::rename(self.rotated(n), self.rotated(n + 1)) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
@@ -231,7 +244,8 @@ impl RotatingFile {
             }
         }
         fs::rename(&self.path, self.rotated(1))?;
-        self.file = Self::open_file(&self.path)?;
+        fs::rename(&fresh_path, &self.path)?;
+        self.file = fresh;
         self.len = 0;
         Ok(())
     }
@@ -265,6 +279,20 @@ mod tests {
         assert_eq!(read(&temp.path().join("shojid.log.1")), "eeee\nffff\n");
         assert_eq!(read(&temp.path().join("shojid.log.2")), "cccc\ndddd\n");
         assert!(!temp.path().join("shojid.log.3").exists());
+    }
+
+    #[test]
+    fn a_rotation_that_cant_start_a_new_file_keeps_writing_the_old_one() {
+        let temp = tempfile::tempdir().expect("a temporary directory");
+        let path = temp.path().join("shojid.log");
+        // A directory where the new file would be made stops it being made.
+        fs::create_dir(temp.path().join("shojid.log.new")).expect("makes the blocker");
+        let mut log = RotatingFile::open(&path, 10, 2).expect("opens the log");
+        for line in ["aaaa\n", "bbbb\n", "cccc\n", "dddd\n", "eeee\n"] {
+            log.write_line(line.as_bytes());
+        }
+        assert_eq!(read(&path), "aaaa\nbbbb\ncccc\ndddd\neeee\n");
+        assert!(!temp.path().join("shojid.log.1").exists());
     }
 
     #[test]

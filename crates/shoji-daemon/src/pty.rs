@@ -3,8 +3,13 @@
 //! A pane's program runs on a new PTY as the leader of a new session, with the PTY as
 //! its controlling terminal, so it and everything it starts form one process group that
 //! the daemon can signal as a whole. The program inherits the PTY as its standard
-//! input, output and error and no other descriptor: everything the daemon opens is
-//! close-on-exec, and [`mark_inherited_fds_cloexec`] covers what it inherited.
+//! input, output and error and no other descriptor: [`mark_inherited_fds_cloexec`]
+//! covers what the daemon inherited, and the child closes any other descriptor not
+//! marked close-on-exec before running the program. On macOS some are, for a moment,
+//! after they're made: there's no `pipe2` or `accept4`, so std's pipes and accepted
+//! sockets get the flag in a second call, and a fork on another thread in between would
+//! hand them on. One that std's `spawn` uses to learn whether `exec` worked would keep
+//! that `spawn` waiting until the unrelated program exited.
 //!
 //! This is the one module in the daemon allowed `unsafe` code: setting up the child
 //! between `fork` and `exec`, setting flags on inherited descriptors, and reading a
@@ -60,11 +65,7 @@ pub enum ExitStatus {
 ///
 /// Returns an error if the process's descriptors can't be listed.
 pub fn mark_inherited_fds_cloexec() -> io::Result<()> {
-    let fds: Vec<i32> = fs::read_dir("/dev/fd")?
-        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
-        .filter(|&fd| fd > 2)
-        .collect();
-    for fd in fds {
+    for fd in open_fds()? {
         // SAFETY: `fcntl(F_SETFD)` accepts any integer. On one that isn't an open
         // descriptor, such as the directory listing's (closed by now), it fails with
         // EBADF and changes nothing. On an open one it sets only the close-on-exec flag,
@@ -74,6 +75,20 @@ pub fn mark_inherited_fds_cloexec() -> io::Result<()> {
     }
     Ok(())
 }
+
+/// The process's open file descriptors above standard error, but for the directory
+/// listing's own.
+fn open_fds() -> io::Result<Vec<i32>> {
+    Ok(fs::read_dir("/dev/fd")?
+        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
+        .filter(|&fd| fd > 2)
+        .collect())
+}
+
+/// How far past the highest descriptor open before a fork the child looks for ones it
+/// shouldn't have. New descriptors take the lowest free number, so one made while
+/// spawning is numbered past this only if this many were made in that moment.
+const LEAK_MARGIN: i32 = 1024;
 
 /// Starts `command` on a new PTY of `size`, as the leader of a new session whose
 /// controlling terminal is the PTY.
@@ -115,6 +130,7 @@ pub(crate) fn spawn(mut command: Command, size: GridSize) -> io::Result<(Pty, Pr
     // Listening before the child exists means its exit can't be missed.
     let sigchld = signal::signal(SignalKind::child())?;
     let leader_tty = tty.try_clone()?;
+    let highest_fd = open_fds()?.into_iter().max().unwrap_or(2) + LEAK_MARGIN;
     command
         .stdin(Stdio::from(tty.try_clone()?))
         .stdout(Stdio::from(tty.try_clone()?))
@@ -124,8 +140,13 @@ pub(crate) fn spawn(mut command: Command, size: GridSize) -> io::Result<(Pty, Pr
     // async-signal-safe calls. `become_session_leader` makes two system calls through
     // rustix, which neither allocates nor locks, and converts their errors to
     // `io::Error`, which stores the error number without allocating.
+    // `close_leaked_fds` makes only `fcntl` and `close` calls.
     unsafe {
-        command.pre_exec(move || become_session_leader(&leader_tty));
+        command.pre_exec(move || {
+            become_session_leader(&leader_tty)?;
+            close_leaked_fds(highest_fd);
+            Ok(())
+        });
     }
     // Nothing after this can fail, so a started program is never left without an owner.
     let child = command.spawn()?;
@@ -146,6 +167,23 @@ pub(crate) fn spawn(mut command: Command, size: GridSize) -> io::Result<(Pty, Pr
         reaped: false,
     };
     Ok((pty, process))
+}
+
+/// Closes every descriptor from 3 to `highest` that isn't close-on-exec, in a freshly
+/// forked child, so the program it's about to run doesn't inherit it. Everything the
+/// child and std still need is close-on-exec by the time of the fork: std's pipe for
+/// reporting a failed `exec`, and the descriptors `pre_exec` closures borrow.
+fn close_leaked_fds(highest: i32) {
+    for fd in 3..=highest {
+        // SAFETY: `fcntl(F_GETFD)` is async-signal-safe and accepts any integer: on one
+        // that isn't an open descriptor it fails with EBADF.
+        let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+        if flags >= 0 && flags & libc::FD_CLOEXEC == 0 {
+            // SAFETY: `close` is async-signal-safe. `fd` is open and not close-on-exec,
+            // so `exec` would hand it on; nothing in the child uses it before then.
+            unsafe { libc::close(fd) };
+        }
+    }
 }
 
 /// Makes the calling process, a freshly forked child, the leader of a new session with
@@ -399,6 +437,31 @@ mod tests {
         let (_pty, process) = spawn(command, size()).expect("spawns");
         process.terminate().await;
         assert_eq!(warnings.0.load(Ordering::Relaxed), 0);
+    }
+
+    #[tokio::test]
+    async fn a_descriptor_the_daemon_left_inheritable_is_closed_before_the_program_runs() {
+        // As another thread's descriptor is for a moment, before it's marked close-on-exec.
+        let mut fds = [0; 2];
+        // SAFETY: `pipe` writes two descriptors into the array it's given, which has room
+        // for them.
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0, "makes a pipe");
+        let write = fds[1];
+        let mut command = Command::new("/bin/sh");
+        command
+            .args(["-c", &format!("[ ! -e /dev/fd/{write} ]")])
+            .env_clear();
+        let (_pty, mut process) = spawn(command, size()).expect("spawns");
+        let status = process.exited().await.expect("the program exits");
+        for fd in fds {
+            // SAFETY: the test made these descriptors and nothing else uses them.
+            unsafe { libc::close(fd) };
+        }
+        assert_eq!(
+            status,
+            ExitStatus::Code(0),
+            "the program didn't have fd {write}"
+        );
     }
 
     #[tokio::test]

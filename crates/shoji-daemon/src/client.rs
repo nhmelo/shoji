@@ -23,14 +23,14 @@ use std::time::{Duration, Instant};
 
 use prost::Message;
 use shoji_protocol::{
-    self as wire, BUILD_ID, FrameError, FrameReader, MAX_FRAME_BYTES, PROTOCOL_VERSION,
-    client_message, daemon_message, event, reply, request,
+    self as wire, BUILD_ID, FrameError, FrameReader, MAX_BODY_BYTES, MAX_FRAME_BYTES,
+    PROTOCOL_VERSION, client_message, daemon_message, event, reply, request,
 };
 use shoji_vt::{Cursor, GridSize, History};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use tracing::{debug, error, info};
@@ -39,8 +39,8 @@ use crate::account::Account;
 use crate::sessions::{SessionId, Sessions};
 use crate::stats::{ClientStats, Clients};
 use crate::wire::{
-    RequestError, grid_size, grid_size_or_default, key_event, session_name, wire_client_stats,
-    wire_cursor, wire_exit_status, wire_pane_stats, wire_row, wire_rows, wire_session, wire_size,
+    RequestError, grid_size, grid_size_or_default, key_event, wire_client_stats, wire_cursor,
+    wire_exit_status, wire_pane_stats, wire_row, wire_rows, wire_session, wire_size,
 };
 use crate::{Pane, PaneId, PaneStatus, ScreenUpdate, ScreenVersion};
 
@@ -213,20 +213,22 @@ impl Connection {
 
     /// Carries out one request and sends its reply.
     async fn handle(&mut self, request: wire::Request) {
-        let mut attach = None;
-        let result = match request.body {
+        let outcome = match request.body {
             Some(body) => {
                 debug!(request = request.id, access = ?body.access(), "request");
-                self.carry_out(body, &mut attach).await
+                self.carry_out(body).await
             }
             None => Err(RequestError::new(
                 wire::ErrorCode::Unsupported,
                 "this daemon doesn't know the request's kind",
             )),
         };
-        let result = match result {
-            Ok(result) => result,
-            Err(error) => reply::Result::Error(error.into_wire()),
+        let (result, attach) = match outcome {
+            Ok(Outcome::Reply(result)) => (result, None),
+            Ok(Outcome::Attach { pane, paced }) => {
+                (reply::Result::Done(wire::Done {}), Some((pane, paced)))
+            }
+            Err(error) => (reply::Result::Error(error.into_wire()), None),
         };
         let mut reply = wire::DaemonMessage {
             message: Some(daemon_message::Message::Reply(wire::Reply {
@@ -244,40 +246,44 @@ impl Connection {
                 result: Some(reply::Result::Error(error.into_wire())),
             }));
         }
-        // The attachment starts after the reply is queued, so the client hears that it's
+        // An attachment starts after the reply is queued, so the client hears that it's
         // attached before the pane's first update.
         let _ = self.outbox.send(reply.into()).await;
         if let Some((pane, paced)) = attach {
-            let id = pane.id();
-            let shown = Arc::new(Notify::new());
-            let task = tokio::spawn(forward(
-                pane,
-                self.outbox.clone(),
-                paced.then(|| Arc::clone(&shown)),
-                Arc::clone(&self.stats),
-            ));
-            self.attachments.insert(id, Attachment { task, shown });
+            self.attach(pane, paced);
         }
     }
 
-    async fn carry_out(
-        &mut self,
-        body: request::Body,
-        attach: &mut Option<(Arc<Pane>, bool)>,
-    ) -> Result<reply::Result, RequestError> {
+    /// Starts sending `pane`'s events, replacing any attachment it already had, so the
+    /// first update lists every row and pacing starts afresh.
+    fn attach(&mut self, pane: Arc<Pane>, paced: bool) {
+        // Attachments to panes that have closed have nothing left to do.
+        self.attachments
+            .retain(|_, attachment| !attachment.task.is_finished());
+        let id = pane.id();
+        let unshown = paced.then(|| Arc::new(watch::Sender::new(false)));
+        let task = tokio::spawn(forward(
+            pane,
+            self.outbox.clone(),
+            unshown.clone(),
+            Arc::clone(&self.stats),
+        ));
+        self.attachments.insert(id, Attachment { task, unshown });
+    }
+
+    async fn carry_out(&mut self, body: request::Body) -> Result<Outcome, RequestError> {
         use request::Body;
 
         let sessions = &self.shared.sessions;
-        let done = Ok(reply::Result::Done(wire::Done {}));
+        let done = Ok(Outcome::Reply(reply::Result::Done(wire::Done {})));
         match body {
             Body::ListSessions(wire::ListSessions {}) => {
                 let sessions = sessions.list().await;
-                Ok(reply::Result::Sessions(wire::SessionList {
+                Ok(Outcome::Reply(reply::Result::Sessions(wire::SessionList {
                     sessions: sessions.into_iter().map(wire_session).collect(),
-                }))
+                })))
             }
             Body::CreateSession(create) => {
-                let name = session_name(create.name)?;
                 let pane = create.pane.unwrap_or_default();
                 let spec = self
                     .shared
@@ -285,17 +291,17 @@ impl Connection {
                     .pane_spec(&pane.command, &pane.working_directory, pane.environment)
                     .map_err(|error| RequestError::invalid(error.to_string()))?;
                 let size = grid_size_or_default(create.size)?;
-                let session = sessions.create(name, &spec, size)?;
-                Ok(reply::Result::Session(wire_session(session)))
+                let session = sessions.create(create.name, &spec, size)?;
+                Ok(Outcome::Reply(reply::Result::Session(wire_session(
+                    session,
+                ))))
             }
             Body::KillSession(kill) => {
                 sessions.kill_session(SessionId(kill.session_id)).await?;
                 done
             }
             Body::KillPane(kill) => {
-                let id = PaneId(kill.pane_id);
-                self.attachments.remove(&id);
-                sessions.kill_pane(id).await?;
+                sessions.kill_pane(PaneId(kill.pane_id)).await?;
                 done
             }
             Body::ResizePane(resize) => {
@@ -308,24 +314,22 @@ impl Connection {
                 done
             }
             Body::Attach(wire::Attach { pane_id, paced }) => {
-                let id = PaneId(pane_id);
-                let pane = sessions.pane(id)?;
-                let attached = self
-                    .attachments
-                    .get(&id)
-                    .is_some_and(|attachment| !attachment.task.is_finished());
-                if !attached {
-                    *attach = Some((pane, paced));
-                }
-                done
+                let pane = sessions.pane(PaneId(pane_id))?;
+                Ok(Outcome::Attach { pane, paced })
             }
             Body::Detach(wire::Detach { pane_id }) => {
                 self.attachments.remove(&PaneId(pane_id));
                 done
             }
             Body::ScreenShown(wire::ScreenShown { pane_id }) => {
-                if let Some(attachment) = self.attachments.get(&PaneId(pane_id)) {
-                    attachment.shown.notify_one();
+                if let Some(unshown) = self
+                    .attachments
+                    .get(&PaneId(pane_id))
+                    .and_then(|attachment| attachment.unshown.as_ref())
+                {
+                    // Only a round still waiting is acknowledged: saying it again before
+                    // the next round must not count for that round.
+                    unshown.send_if_modified(|unshown| std::mem::replace(unshown, false));
                 }
                 done
             }
@@ -340,7 +344,9 @@ impl Connection {
                     .capture_text(capture.scrollback_lines.try_into().unwrap_or(usize::MAX))
                     .await
                     .map_err(|error| RequestError::from_pane(id, &error))?;
-                Ok(reply::Result::CapturedText(wire::CapturedText { text }))
+                Ok(Outcome::Reply(reply::Result::CapturedText(
+                    wire::CapturedText { text },
+                )))
             }
             Body::FetchRows(fetch) => {
                 let id = PaneId(fetch.pane_id);
@@ -351,12 +357,14 @@ impl Connection {
                     .read_rows(fetch.history_generation, rows)
                     .await
                     .map_err(|error| RequestError::from_pane(id, &error))?;
-                Ok(reply::Result::Rows(wire_rows(
+                Ok(Outcome::Reply(reply::Result::Rows(wire_rows(
                     fetch.history_generation,
                     &read,
-                )))
+                ))))
             }
-            Body::GetStats(wire::GetStats {}) => Ok(reply::Result::Stats(self.stats())),
+            Body::GetStats(wire::GetStats {}) => {
+                Ok(Outcome::Reply(reply::Result::Stats(self.stats())))
+            }
         }
     }
 
@@ -417,13 +425,21 @@ fn running_pane(sessions: &Sessions, id: PaneId) -> Result<Arc<Pane>, RequestErr
     }
 }
 
+/// What a request leads to besides its reply.
+enum Outcome {
+    /// Nothing: just this reply.
+    Reply(reply::Result),
+    /// Attaching to `pane`, once the client has been told it succeeded.
+    Attach { pane: Arc<Pane>, paced: bool },
+}
+
 /// One attached pane: the task sending its events to the client, which stops when this
 /// is dropped.
 struct Attachment {
     task: JoinHandle<()>,
-    /// Told when the client has shown the pane's latest events. Only a paced
-    /// attachment's task waits for it.
-    shown: Arc<Notify>,
+    /// For a paced attachment, whether it has sent a round the client hasn't said it has
+    /// shown. Its task sets it with each round and waits for the client to clear it.
+    unshown: Option<Arc<watch::Sender<bool>>>,
 }
 
 impl Drop for Attachment {
@@ -432,16 +448,17 @@ impl Drop for Attachment {
     }
 }
 
-/// Sends `pane`'s events to `outbox` until the pane closes or the client goes away,
-/// counting screen updates in `client`'s stats. With `shown`, the attachment is paced:
-/// after each round of events it waits to be told the client has shown them.
+/// Sends `pane`'s events to `outbox` until the pane closes, ending with
+/// [`wire::PaneClosed`], or the client goes away, counting screen updates in `client`'s
+/// stats. With `unshown`, the attachment is paced: it sets it with each round of events,
+/// and waits for the client to clear it.
 ///
 /// Output latency runs from the later of reading the output and the client being ready
 /// for it, so it measures the daemon, not the client's pace.
 async fn forward(
     pane: Arc<Pane>,
     outbox: mpsc::Sender<Outgoing>,
-    shown: Option<Arc<Notify>>,
+    unshown: Option<Arc<watch::Sender<bool>>>,
     client: Arc<ClientStats>,
 ) {
     let id = pane.id();
@@ -455,7 +472,7 @@ async fn forward(
         // reading wakes the next round rather than being missed.
         let status = *changes.borrow_and_update();
         let Ok(update) = pane.screen_update(version).await else {
-            return;
+            return send_closed(&pane, &outbox).await;
         };
         version = update.version;
         let mut messages = Vec::new();
@@ -479,6 +496,10 @@ async fn forward(
             }));
         }
         let sent_any = !messages.is_empty();
+        if let (Some(unshown), true) = (&unshown, sent_any) {
+            // Set before sending, so the client's answer can't come first.
+            unshown.send_replace(true);
+        }
         let last = messages.len().saturating_sub(1);
         let output_read_at = update.output_read_at.map(|read_at| read_at.max(ready_at));
         for (index, message) in messages.into_iter().enumerate() {
@@ -494,16 +515,42 @@ async fn forward(
                 return;
             }
         }
-        // If the pane closes meanwhile, the client's next `ScreenShown` or detaching
-        // ends the wait.
-        if let (Some(shown), true) = (&shown, sent_any) {
-            shown.notified().await;
+        if let (Some(unshown), true) = (&unshown, sent_any) {
+            let mut shown = unshown.subscribe();
+            let shown = async { shown.wait_for(|unshown| !unshown).await.is_ok() };
+            tokio::select! {
+                _ = shown => {}
+                () = closed(changes.clone()) => return send_closed(&pane, &outbox).await,
+            }
             ready_at = Instant::now();
         }
         if changes.changed().await.is_err() {
-            return;
+            return send_closed(&pane, &outbox).await;
         }
     }
+}
+
+/// Waits for the pane whose status `status` receives to close. Takes its own receiver,
+/// so the changes it sees on the way are still news to the caller's.
+async fn closed(mut status: watch::Receiver<PaneStatus>) {
+    while status.changed().await.is_ok() {}
+}
+
+/// Tells the client `pane` is gone, and why, once the pane's status is final: a pane
+/// that panics stops answering before it's marked failed.
+async fn send_closed(pane: &Pane, outbox: &mpsc::Sender<Outgoing>) {
+    closed(pane.subscribe()).await;
+    let closed = event::Event::PaneClosed(wire::PaneClosed {
+        pane_id: pane.id().0,
+        failed: pane.status() == PaneStatus::Failed,
+    });
+    let message = wire::DaemonMessage {
+        message: Some(daemon_message::Message::Event(wire::Event {
+            event: Some(closed),
+        })),
+    };
+    // A closed outbox means the client is gone, and there's no one left to tell.
+    let _ = outbox.send(message.into()).await;
 }
 
 /// Adds the events for `update` to `out`: one screen update, or, if that wouldn't fit
@@ -538,10 +585,8 @@ fn split_to_fit(
     make: &impl Fn(Vec<wire::ScreenRow>) -> event::Event,
     out: &mut Vec<event::Event>,
 ) {
-    // The envelope around an event adds a few bytes; leave room for it.
-    const LIMIT: usize = MAX_FRAME_BYTES - 64;
     let event = make(rows.clone());
-    if rows.len() <= 1 || event_len(&event) <= LIMIT {
+    if rows.len() <= 1 || event_len(&event) <= MAX_BODY_BYTES {
         out.push(event);
         return;
     }
@@ -630,5 +675,57 @@ fn frame(outgoing: &Outgoing, buffer: &mut Vec<u8>, output_read_at: &mut Vec<Ins
     if let Err(error) = shoji_protocol::write_frame(&outgoing.message, buffer) {
         // Senders keep messages within a frame; only a single enormous row gets here.
         error!(%error, "dropped a message too large for a frame");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use shoji_vt::ScrollbackLimit;
+
+    use super::*;
+    use crate::PaneSpec;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_attachment_to_a_pane_that_fails_says_it_failed() {
+        let spec = PaneSpec {
+            program: "/bin/sh".into(),
+            arg0: None,
+            args: vec!["-c".into(), "sleep 1000".into()],
+            cwd: "/".into(),
+            env: vec![("PATH".into(), "/bin:/usr/bin".into())],
+        };
+        let size = GridSize::new(24, 80).expect("nonzero");
+        let pane = Arc::new(
+            Pane::spawn(PaneId(1), &spec, size, ScrollbackLimit::lines(100)).expect("spawns"),
+        );
+        let (outbox, mut sent) = mpsc::channel(OUTBOX);
+        let client = Arc::new(ClientStats::new(1));
+        let attachment = tokio::spawn(forward(Arc::clone(&pane), outbox, None, client));
+
+        pane.inject_panic().await;
+        let closed = timeout(Duration::from_secs(10), async {
+            while let Some(outgoing) = sent.recv().await {
+                if let Some(daemon_message::Message::Event(wire::Event {
+                    event: Some(event::Event::PaneClosed(closed)),
+                })) = outgoing.message.message
+                {
+                    return closed;
+                }
+            }
+            panic!("the attachment stopped without saying the pane closed");
+        })
+        .await
+        .expect("the attachment hears in time");
+        assert_eq!(
+            closed,
+            wire::PaneClosed {
+                pane_id: 1,
+                failed: true
+            }
+        );
+        timeout(Duration::from_secs(10), attachment)
+            .await
+            .expect("the attachment ends")
+            .expect("without panicking");
     }
 }

@@ -45,9 +45,10 @@ because when it misbehaves no terminal may be watching. Past 10 MiB the file bec
 `shojid.log.1`, older ones shift up, and three are kept, so logs never exceed 40 MiB. A
 dedicated thread does the writing, so a slow disk never blocks a task; if its queue fills,
 lines are dropped and the next line written says how many. Panics are logged there too.
-The log level is configurable at runtime through the protocol, so it can be raised while
-reproducing a problem without restarting the daemon (which would kill every shell). Until
-the protocol exists, `shojid --log-level` sets it at startup.
+The log level is to be configurable at runtime through the protocol, so it can be raised
+while reproducing a problem without restarting the daemon (which would kill every shell).
+The protocol has no request for it yet, so for now `shojid --log-level` sets it at
+startup.
 
 ### 6. Count what matters for the budgets
 Keep cheap counters, updated where the work happens without locks or allocation, and

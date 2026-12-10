@@ -40,6 +40,10 @@ use crate::stats::{Latencies, LatencySummary};
 /// How much output is read from the PTY at a time.
 const READ_CHUNK: usize = 64 * 1024;
 
+/// The most bytes of the terminal's replies that wait to be written to the program. A
+/// program that asks more than this and doesn't read the answers loses the rest.
+const MAX_PENDING_REPLIES: usize = 64 * 1024;
+
 /// How many input messages can wait for a pane before senders wait in turn.
 const INPUT_QUEUE: usize = 64;
 
@@ -262,7 +266,7 @@ impl Pane {
             process,
             status: status_tx.clone(),
             screen: ScreenVersions::default(),
-            to_pty: Vec::new(),
+            to_pty: ToPty::default(),
             input_sent: None,
             counters: Arc::clone(&counters),
         };
@@ -345,7 +349,7 @@ impl Pane {
     /// # Errors
     ///
     /// Returns [`PaneError::Failed`] if the pane has failed, or another [`PaneError`] if
-    /// the terminal or PTY can't take the new size; the terminal then keeps its old one.
+    /// the terminal or PTY can't take the new size; both then keep their old one.
     pub async fn resize(&self, size: GridSize) -> Result<(), PaneError> {
         self.request(|reply| Request::Resize { size, reply })
             .await?
@@ -451,7 +455,7 @@ impl Pane {
 
     /// Makes the pane's task panic, to test that the failure is contained.
     #[cfg(test)]
-    async fn inject_panic(&self) {
+    pub(crate) async fn inject_panic(&self) {
         let _ = self.requests.send(Request::Panic).await;
     }
 }
@@ -532,10 +536,8 @@ struct PaneTask {
     process: Process,
     status: watch::Sender<PaneStatus>,
     screen: ScreenVersions,
-    /// Input and replies to write to the PTY, oldest first. It's only added to while
-    /// empty, apart from replies, so it never holds more than one input message's worth
-    /// plus the replies to output read in the meantime.
-    to_pty: Vec<u8>,
+    /// Input and replies to write to the PTY.
+    to_pty: ToPty,
     /// When the input in `to_pty` was sent to the pane, if any is there.
     input_sent: Option<Instant>,
     counters: Arc<Counters>,
@@ -563,7 +565,7 @@ impl PaneTask {
                 Some((input, sent)) = inputs.recv(), if self.to_pty.is_empty() => {
                     self.queue(input, sent);
                 }
-                written = self.pty.write(&self.to_pty), if !self.to_pty.is_empty() => {
+                written = self.pty.write(self.to_pty.bytes()), if !self.to_pty.is_empty() => {
                     let written = written.map_err(TaskError::Write)?;
                     self.wrote(written);
                 }
@@ -632,8 +634,16 @@ impl PaneTask {
     }
 
     fn resize(&mut self, size: GridSize) -> Result<(), PaneError> {
-        self.terminal.resize(size)?;
+        // The PTY first: unlike the terminal's, its resize can be undone. No output is
+        // read between the two, so the program's reply to the new size waits for both.
+        let old = self.terminal.size();
         self.pty.resize(size).map_err(PaneError::Resize)?;
+        if let Err(error) = self.terminal.resize(size) {
+            if let Err(undo) = self.pty.resize(old) {
+                warn!(%undo, "couldn't give the PTY back its old size");
+            }
+            return Err(error.into());
+        }
         debug!(%size, "resized");
         Ok(())
     }
@@ -649,15 +659,16 @@ impl PaneTask {
     /// Queues `input`, sent to the pane at `sent`, to be written to the program.
     /// Only called while nothing else is queued.
     fn queue(&mut self, input: Input, sent: Instant) {
+        let buffer = self.to_pty.input();
         match input {
-            Input::Bytes(bytes) => self.to_pty.extend_from_slice(&bytes),
+            Input::Bytes(bytes) => buffer.extend_from_slice(&bytes),
             Input::Key(event) => {
                 // Losing one keystroke is better than losing the pane.
-                if let Err(error) = self.terminal.encode_key(&event, &mut self.to_pty) {
+                if let Err(error) = self.terminal.encode_key(&event, buffer) {
                     warn!(%error, "dropped a key the terminal couldn't encode");
                 }
             }
-            Input::Paste(text) => self.terminal.encode_paste(&text, &mut self.to_pty),
+            Input::Paste(text) => self.terminal.encode_paste(&text, buffer),
         }
         if !self.to_pty.is_empty() {
             self.input_sent = Some(sent);
@@ -666,7 +677,7 @@ impl PaneTask {
 
     /// Takes the `written` bytes the PTY accepted off the queue.
     fn wrote(&mut self, written: usize) {
-        self.to_pty.drain(..written);
+        self.to_pty.wrote(written);
         self.counters
             .input_bytes
             .fetch_add(written as u64, Ordering::Relaxed);
@@ -684,12 +695,92 @@ impl PaneTask {
             .output_bytes
             .fetch_add(bytes.len() as u64, Ordering::Relaxed);
         self.terminal.feed(bytes);
-        self.to_pty.extend_from_slice(&self.terminal.take_replies());
+        let replies = self.terminal.take_replies();
+        if !replies.is_empty() && !self.to_pty.reply(&replies) {
+            debug!(
+                bytes = replies.len(),
+                "dropped replies the program isn't reading"
+            );
+        }
         if let Some(title) = self.terminal.take_title_change() {
-            self.screen.set_title(title);
+            self.screen.set_title(displayable_title(&title));
         }
         // Wake clients without changing the status: the screen may have changed.
         self.status.send_modify(|_| {});
+    }
+}
+
+/// The longest title a program can set, in characters. Longer ones are cut.
+const MAX_TITLE_CHARS: usize = 256;
+
+/// `title` as a program set it, made safe to show: without control characters or the
+/// invisible characters that reorder text (which could make a title read as something it
+/// isn't), and at most [`MAX_TITLE_CHARS`] long.
+fn displayable_title(title: &str) -> String {
+    let reorders = |c: char| {
+        matches!(
+            c,
+            '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+        )
+    };
+    title
+        .chars()
+        .filter(|&c| !c.is_control() && !reorders(c))
+        .take(MAX_TITLE_CHARS)
+        .collect()
+}
+
+/// What waits to be written to a pane's program, oldest first: at most one input message,
+/// then the terminal's replies to output read since, up to [`MAX_PENDING_REPLIES`].
+///
+/// Input is only queued once everything before it is written, so the replies are always
+/// the last bytes. Replies past the limit are dropped rather than stopping the reading of
+/// output: a program echoing a large paste fills its output while its input is written,
+/// and must have that output read for the paste to go through.
+#[derive(Debug, Default)]
+struct ToPty {
+    bytes: Vec<u8>,
+    /// How many of the last bytes of `bytes` are replies.
+    replies: usize,
+}
+
+impl ToPty {
+    fn is_empty(&self) -> bool {
+        self.bytes.is_empty()
+    }
+
+    fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// The buffer to put one input message in.
+    ///
+    /// # Panics
+    ///
+    /// If anything is still queued: input waits for an empty queue.
+    fn input(&mut self) -> &mut Vec<u8> {
+        assert!(
+            self.is_empty(),
+            "input is only queued once the last is written"
+        );
+        &mut self.bytes
+    }
+
+    /// Queues `replies` after everything else, unless the replies waiting would then pass
+    /// [`MAX_PENDING_REPLIES`]. Returns whether they were queued.
+    fn reply(&mut self, replies: &[u8]) -> bool {
+        if self.replies + replies.len() > MAX_PENDING_REPLIES {
+            return false;
+        }
+        self.bytes.extend_from_slice(replies);
+        self.replies += replies.len();
+        true
+    }
+
+    /// Takes the `written` bytes the PTY accepted off the front.
+    fn wrote(&mut self, written: usize) {
+        self.bytes.drain(..written);
+        self.replies = self.replies.min(self.bytes.len());
     }
 }
 
@@ -816,6 +907,52 @@ mod tests {
             .await
             .expect("the status arrives in time")
             .expect("the pane is still there")
+    }
+
+    #[test]
+    fn titles_lose_control_and_reordering_characters_and_are_cut() {
+        assert_eq!(displayable_title("vim\u{7}\nnotes.md\u{9b}"), "vimnotes.md");
+        assert_eq!(
+            displayable_title("invoice\u{202e}fdp.exe\u{2066}"),
+            "invoicefdp.exe"
+        );
+        assert_eq!(
+            displayable_title("日本 👩‍💻"),
+            "日本 👩‍💻",
+            "keeps text and joiners"
+        );
+        let long = "é".repeat(MAX_TITLE_CHARS + 10);
+        assert_eq!(displayable_title(&long).chars().count(), MAX_TITLE_CHARS);
+    }
+
+    #[test]
+    fn replies_queue_behind_input_up_to_their_limit() {
+        let mut to_pty = ToPty::default();
+        to_pty.input().extend_from_slice(b"typed");
+        assert!(to_pty.reply(b"\x1b[1;1R"));
+        assert_eq!(to_pty.bytes(), b"typed\x1b[1;1R");
+
+        let flood = vec![b'r'; MAX_PENDING_REPLIES];
+        assert!(!to_pty.reply(&flood), "past the limit, replies are dropped");
+        to_pty.wrote(5);
+        assert!(
+            !to_pty.reply(&flood),
+            "the written input made no room for replies"
+        );
+        to_pty.wrote(6);
+        assert!(to_pty.reply(&flood), "writing replies makes room");
+        assert_eq!(to_pty.bytes().len(), MAX_PENDING_REPLIES);
+    }
+
+    #[test]
+    fn input_waits_for_an_empty_queue() {
+        let mut to_pty = ToPty::default();
+        assert!(to_pty.is_empty());
+        to_pty.input().extend_from_slice(b"a");
+        to_pty.wrote(1);
+        assert!(to_pty.is_empty());
+        to_pty.input().extend_from_slice(b"b");
+        assert_eq!(to_pty.bytes(), b"b");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

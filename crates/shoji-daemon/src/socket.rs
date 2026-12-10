@@ -15,7 +15,7 @@ use tokio::net::UnixStream;
 ///
 /// Returns [`PeerError::OtherUser`] if the peer runs as another user, or
 /// [`PeerError::Credentials`] if the kernel can't say who the peer is.
-pub fn verify_peer(stream: &UnixStream) -> Result<(), PeerError> {
+pub(crate) fn verify_peer(stream: &UnixStream) -> Result<(), PeerError> {
     let peer = stream.peer_cred().map_err(PeerError::Credentials)?;
     check_user(peer.uid(), rustix::process::geteuid().as_raw())
 }
@@ -34,7 +34,7 @@ fn check_user(peer_uid: u32, daemon_uid: u32) -> Result<(), PeerError> {
 /// Why a peer on the daemon's socket was refused.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
-pub enum PeerError {
+pub(crate) enum PeerError {
     /// The kernel couldn't report the peer's credentials.
     #[error("can't read the peer's credentials")]
     Credentials(#[source] io::Error),

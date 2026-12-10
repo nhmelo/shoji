@@ -6,7 +6,8 @@
 //! program exited stays, with its last screen, until it's killed.
 //!
 //! No two sessions have the same name at once. A session created without a name is
-//! named by its id, so names of only digits are kept for those.
+//! named by its id, so names of only digits are kept for those. A name is at most
+//! [`MAX_NAME_BYTES`] long and holds no control characters, since it's shown and logged.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
@@ -68,6 +69,9 @@ pub(crate) enum LookupError {
     PaneKilled(PaneId),
 }
 
+/// The longest session name, in bytes of UTF-8.
+pub(crate) const MAX_NAME_BYTES: usize = 256;
+
 /// Why a session couldn't be created.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -78,6 +82,12 @@ pub(crate) enum CreateError {
     /// The name is only digits, like the names of sessions created without one.
     #[error("a session name can't be only digits: those name the sessions created without one")]
     NameIsNumber,
+    /// The name is longer than [`MAX_NAME_BYTES`].
+    #[error("a session name is at most {MAX_NAME_BYTES} bytes")]
+    NameTooLong,
+    /// The name holds a control character, such as a newline.
+    #[error("a session name can't hold control characters")]
+    NameHasControl,
     /// The pane couldn't be started.
     #[error(transparent)]
     Spawn(#[from] SpawnError),
@@ -131,8 +141,8 @@ impl Sessions {
     ///
     /// # Errors
     ///
-    /// Returns [`CreateError::NameTaken`] if another session has the name, or
-    /// [`CreateError::NameIsNumber`] if it's only digits. Returns
+    /// Returns [`CreateError::NameTaken`] if another session has the name, or another
+    /// `Name…` error if the name breaks a rule (see the module docs). Returns
     /// [`CreateError::Spawn`] if the pane can't be started; its ids are used up anyway.
     pub(crate) fn create(
         &self,
@@ -140,6 +150,12 @@ impl Sessions {
         spec: &PaneSpec,
         size: GridSize,
     ) -> Result<SessionInfo, CreateError> {
+        if name.len() > MAX_NAME_BYTES {
+            return Err(CreateError::NameTooLong);
+        }
+        if name.chars().any(char::is_control) {
+            return Err(CreateError::NameHasControl);
+        }
         if !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_digit()) {
             return Err(CreateError::NameIsNumber);
         }

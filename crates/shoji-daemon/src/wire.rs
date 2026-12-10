@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use prost::Message as _;
-use shoji_protocol::{self as wire, MAX_FRAME_BYTES};
+use shoji_protocol::{self as wire, MAX_BODY_BYTES};
 use shoji_vt::{
     CellWidth, Color, Cursor, CursorShape, GridSize, Key, KeyAction, KeyEvent, Modifiers, Row,
     Rows, Style, Underline,
@@ -26,9 +26,6 @@ pub(crate) const MAX_GRID_SIDE: u32 = 1024;
 
 /// The size of a pane created without one.
 const DEFAULT_SIZE: (u16, u16) = (24, 80);
-
-/// The longest session name, in bytes.
-const MAX_NAME_BYTES: usize = 256;
 
 /// A request that failed, as the client will see it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,7 +84,9 @@ impl From<CreateError> for RequestError {
             CreateError::NameTaken(ref name) => {
                 Self::new(wire::ErrorCode::NameTaken, error.to_string()).with("name", name)
             }
-            CreateError::NameIsNumber => Self::invalid(error.to_string()),
+            CreateError::NameIsNumber | CreateError::NameTooLong | CreateError::NameHasControl => {
+                Self::invalid(error.to_string())
+            }
             CreateError::Spawn(error) => Self::from_spawn(&error),
         }
     }
@@ -141,22 +140,6 @@ impl RequestError {
         }
         Self::new(wire::ErrorCode::SpawnFailed, message)
     }
-}
-
-/// A session name from a client: empty (the daemon chooses), or up to 256 bytes with no
-/// control characters.
-pub(crate) fn session_name(name: String) -> Result<String, RequestError> {
-    if name.len() > MAX_NAME_BYTES {
-        return Err(RequestError::invalid(format!(
-            "a session name is at most {MAX_NAME_BYTES} bytes"
-        )));
-    }
-    if name.chars().any(char::is_control) {
-        return Err(RequestError::invalid(
-            "a session name can't hold control characters",
-        ));
-    }
-    Ok(name)
 }
 
 /// A size from a client, which must be set.
@@ -274,6 +257,7 @@ fn wire_pane(pane: PaneInfo) -> wire::Pane {
             PaneStatus::Exited(status) => Some(wire_exit_status(status)),
             PaneStatus::Running | PaneStatus::Failed => None,
         },
+        failed: pane.status == PaneStatus::Failed,
     }
 }
 
@@ -327,14 +311,12 @@ pub(crate) fn wire_cursor(cursor: Cursor) -> wire::Cursor {
 /// `read`, rows of history generation `generation`, as sent: without its last rows if
 /// they wouldn't all fit in a frame.
 pub(crate) fn wire_rows(generation: u64, read: &Rows) -> wire::Rows {
-    // The reply around the rows adds a few bytes; leave room for it.
-    const LIMIT: usize = MAX_FRAME_BYTES - 64;
     let mut rows = wire::Rows {
         history_generation: generation,
         first_row: read.first_row,
         rows: read.rows.iter().map(wire_row).collect(),
     };
-    while rows.rows.len() > 1 && rows.encoded_len() > LIMIT {
+    while rows.rows.len() > 1 && rows.encoded_len() > MAX_BODY_BYTES {
         rows.rows.truncate(rows.rows.len() / 2);
     }
     rows

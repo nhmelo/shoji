@@ -89,7 +89,7 @@ impl Latencies {
     }
 }
 
-/// A summary of [`Latencies`]: all zero when nothing was recorded.
+/// A summary of recorded durations: all zero when nothing was recorded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct LatencySummary {
     /// How many durations were recorded.

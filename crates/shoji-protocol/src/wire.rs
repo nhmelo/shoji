@@ -153,7 +153,7 @@ pub struct Done {}
 /// Something that happened in a pane the client is attached to.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Event {
-    #[prost(oneof = "event::Event", tags = "1, 2, 3")]
+    #[prost(oneof = "event::Event", tags = "1, 2, 3, 4")]
     pub event: ::core::option::Option<event::Event>,
 }
 /// Nested message and enum types in `Event`.
@@ -166,6 +166,8 @@ pub mod event {
         TitleChanged(super::TitleChanged),
         #[prost(message, tag = "3")]
         PaneExited(super::PaneExited),
+        #[prost(message, tag = "4")]
+        PaneClosed(super::PaneClosed),
     }
 }
 /// A failed request, in a form both people and programs can act on.
@@ -230,6 +232,10 @@ pub struct Pane {
     /// has exited.
     #[prost(string, tag = "5")]
     pub foreground_job: ::prost::alloc::string::String,
+    /// Set if the pane failed on an error in the daemon, which its log explains. Its
+    /// program was ended and it has no screen; all that's left is to kill it.
+    #[prost(bool, tag = "6")]
+    pub failed: bool,
 }
 /// How a pane's program ended.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
@@ -268,9 +274,9 @@ pub struct PaneSpec {
 /// Creates a session with one pane. Answered with the new `Session`.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct CreateSession {
-    /// The session's name: no other session's, and not only digits, since those are the
-    /// names the daemon gives sessions created without one (their id). Empty lets the
-    /// daemon choose.
+    /// The session's name: no other session's, not only digits, since those are the
+    /// names the daemon gives sessions created without one (their id), at most 256 bytes
+    /// of UTF-8, and without control characters. Empty lets the daemon choose.
     #[prost(string, tag = "1")]
     pub name: ::prost::alloc::string::String,
     #[prost(message, optional, tag = "2")]
@@ -300,7 +306,8 @@ pub struct ResizePane {
     pub size: ::core::option::Option<GridSize>,
 }
 /// Starts sending this client the pane's events. The first `ScreenUpdate` lists every
-/// row. Attaching twice is the same as attaching once.
+/// row. Attaching to a pane the client is attached to starts over: the next update
+/// lists every row, and pacing starts afresh.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Attach {
     #[prost(uint64, tag = "1")]
@@ -399,9 +406,10 @@ pub struct Modifiers {
 pub struct CapturePane {
     #[prost(uint64, tag = "1")]
     pub pane_id: u64,
-    /// How many lines of scrollback above the screen to include, at most: 0 captures only
-    /// the screen. While the program uses the alternate screen (as full-screen programs
-    /// do) there is no scrollback.
+    /// How many rows of scrollback above the screen to include, at most: 0 captures only
+    /// the screen. Rows, not lines: a line the screen wrapped is several rows, joined in
+    /// the text. While the program uses the alternate screen (as full-screen programs do)
+    /// there is no scrollback.
     #[prost(uint32, tag = "2")]
     pub scrollback_lines: u32,
 }
@@ -642,6 +650,16 @@ pub struct PaneExited {
     #[prost(message, optional, tag = "2")]
     pub status: ::core::option::Option<ExitStatus>,
 }
+/// The pane is gone: a client killed it (or its session), or it failed. Every client
+/// attached to it gets this, and then no more of its events.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PaneClosed {
+    #[prost(uint64, tag = "1")]
+    pub pane_id: u64,
+    /// Set if the pane failed on an error in the daemon rather than being killed.
+    #[prost(bool, tag = "2")]
+    pub failed: bool,
+}
 /// Why a request failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -655,7 +673,8 @@ pub enum ErrorCode {
     SessionNotFound = 3,
     /// No pane has the given id, and none ever had.
     PaneNotFound = 4,
-    /// The pane's program has exited, so it can't take input or be resized.
+    /// The pane's program has exited, or the pane was killed, so it can't take input or be
+    /// resized.
     PaneExited = 5,
     /// The pane's program couldn't be started.
     SpawnFailed = 6,
@@ -2640,6 +2659,9 @@ impl serde::Serialize for Event {
                 event::Event::PaneExited(v) => {
                     struct_ser.serialize_field("paneExited", v)?;
                 }
+                event::Event::PaneClosed(v) => {
+                    struct_ser.serialize_field("paneClosed", v)?;
+                }
             }
         }
         struct_ser.end()
@@ -2658,6 +2680,8 @@ impl<'de> serde::Deserialize<'de> for Event {
             "titleChanged",
             "pane_exited",
             "paneExited",
+            "pane_closed",
+            "paneClosed",
         ];
 
         #[allow(clippy::enum_variant_names)]
@@ -2665,6 +2689,7 @@ impl<'de> serde::Deserialize<'de> for Event {
             ScreenUpdate,
             TitleChanged,
             PaneExited,
+            PaneClosed,
         }
         impl<'de> serde::Deserialize<'de> for GeneratedField {
             fn deserialize<D>(deserializer: D) -> std::result::Result<GeneratedField, D::Error>
@@ -2689,6 +2714,7 @@ impl<'de> serde::Deserialize<'de> for Event {
                             "screenUpdate" | "screen_update" => Ok(GeneratedField::ScreenUpdate),
                             "titleChanged" | "title_changed" => Ok(GeneratedField::TitleChanged),
                             "paneExited" | "pane_exited" => Ok(GeneratedField::PaneExited),
+                            "paneClosed" | "pane_closed" => Ok(GeneratedField::PaneClosed),
                             _ => Err(serde::de::Error::unknown_field(value, FIELDS)),
                         }
                     }
@@ -2730,6 +2756,13 @@ impl<'de> serde::Deserialize<'de> for Event {
                                 return Err(serde::de::Error::duplicate_field("paneExited"));
                             }
                             event__ = map_.next_value::<::std::option::Option<_>>()?.map(event::Event::PaneExited)
+;
+                        }
+                        GeneratedField::PaneClosed => {
+                            if event__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("paneClosed"));
+                            }
+                            event__ = map_.next_value::<::std::option::Option<_>>()?.map(event::Event::PaneClosed)
 ;
                         }
                     }
@@ -4086,6 +4119,9 @@ impl serde::Serialize for Pane {
         if !self.foreground_job.is_empty() {
             len += 1;
         }
+        if self.failed {
+            len += 1;
+        }
         let mut struct_ser = serializer.serialize_struct("shoji.v1.Pane", len)?;
         if self.id != 0 {
             #[allow(clippy::needless_borrow)]
@@ -4104,6 +4140,9 @@ impl serde::Serialize for Pane {
         if !self.foreground_job.is_empty() {
             struct_ser.serialize_field("foregroundJob", &self.foreground_job)?;
         }
+        if self.failed {
+            struct_ser.serialize_field("failed", &self.failed)?;
+        }
         struct_ser.end()
     }
 }
@@ -4121,6 +4160,7 @@ impl<'de> serde::Deserialize<'de> for Pane {
             "exitStatus",
             "foreground_job",
             "foregroundJob",
+            "failed",
         ];
 
         #[allow(clippy::enum_variant_names)]
@@ -4130,6 +4170,7 @@ impl<'de> serde::Deserialize<'de> for Pane {
             Title,
             ExitStatus,
             ForegroundJob,
+            Failed,
         }
         impl<'de> serde::Deserialize<'de> for GeneratedField {
             fn deserialize<D>(deserializer: D) -> std::result::Result<GeneratedField, D::Error>
@@ -4156,6 +4197,7 @@ impl<'de> serde::Deserialize<'de> for Pane {
                             "title" => Ok(GeneratedField::Title),
                             "exitStatus" | "exit_status" => Ok(GeneratedField::ExitStatus),
                             "foregroundJob" | "foreground_job" => Ok(GeneratedField::ForegroundJob),
+                            "failed" => Ok(GeneratedField::Failed),
                             _ => Err(serde::de::Error::unknown_field(value, FIELDS)),
                         }
                     }
@@ -4180,6 +4222,7 @@ impl<'de> serde::Deserialize<'de> for Pane {
                 let mut title__ = None;
                 let mut exit_status__ = None;
                 let mut foreground_job__ = None;
+                let mut failed__ = None;
                 while let Some(k) = map_.next_key()? {
                     match k {
                         GeneratedField::Id => {
@@ -4214,6 +4257,12 @@ impl<'de> serde::Deserialize<'de> for Pane {
                             }
                             foreground_job__ = Some(map_.next_value()?);
                         }
+                        GeneratedField::Failed => {
+                            if failed__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("failed"));
+                            }
+                            failed__ = Some(map_.next_value()?);
+                        }
                     }
                 }
                 Ok(Pane {
@@ -4222,10 +4271,124 @@ impl<'de> serde::Deserialize<'de> for Pane {
                     title: title__.unwrap_or_default(),
                     exit_status: exit_status__,
                     foreground_job: foreground_job__.unwrap_or_default(),
+                    failed: failed__.unwrap_or_default(),
                 })
             }
         }
         deserializer.deserialize_struct("shoji.v1.Pane", FIELDS, GeneratedVisitor)
+    }
+}
+impl serde::Serialize for PaneClosed {
+    #[allow(deprecated)]
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeStruct;
+        let mut len = 0;
+        if self.pane_id != 0 {
+            len += 1;
+        }
+        if self.failed {
+            len += 1;
+        }
+        let mut struct_ser = serializer.serialize_struct("shoji.v1.PaneClosed", len)?;
+        if self.pane_id != 0 {
+            #[allow(clippy::needless_borrow)]
+            #[allow(clippy::needless_borrows_for_generic_args)]
+            struct_ser.serialize_field("paneId", ToString::to_string(&self.pane_id).as_str())?;
+        }
+        if self.failed {
+            struct_ser.serialize_field("failed", &self.failed)?;
+        }
+        struct_ser.end()
+    }
+}
+impl<'de> serde::Deserialize<'de> for PaneClosed {
+    #[allow(deprecated)]
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        const FIELDS: &[&str] = &[
+            "pane_id",
+            "paneId",
+            "failed",
+        ];
+
+        #[allow(clippy::enum_variant_names)]
+        enum GeneratedField {
+            PaneId,
+            Failed,
+        }
+        impl<'de> serde::Deserialize<'de> for GeneratedField {
+            fn deserialize<D>(deserializer: D) -> std::result::Result<GeneratedField, D::Error>
+            where
+                D: serde::Deserializer<'de>,
+            {
+                struct GeneratedVisitor;
+
+                impl serde::de::Visitor<'_> for GeneratedVisitor {
+                    type Value = GeneratedField;
+
+                    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                        write!(formatter, "expected one of: {:?}", &FIELDS)
+                    }
+
+                    #[allow(unused_variables)]
+                    fn visit_str<E>(self, value: &str) -> std::result::Result<GeneratedField, E>
+                    where
+                        E: serde::de::Error,
+                    {
+                        match value {
+                            "paneId" | "pane_id" => Ok(GeneratedField::PaneId),
+                            "failed" => Ok(GeneratedField::Failed),
+                            _ => Err(serde::de::Error::unknown_field(value, FIELDS)),
+                        }
+                    }
+                }
+                deserializer.deserialize_identifier(GeneratedVisitor)
+            }
+        }
+        struct GeneratedVisitor;
+        impl<'de> serde::de::Visitor<'de> for GeneratedVisitor {
+            type Value = PaneClosed;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("struct shoji.v1.PaneClosed")
+            }
+
+            fn visit_map<V>(self, mut map_: V) -> std::result::Result<PaneClosed, V::Error>
+                where
+                    V: serde::de::MapAccess<'de>,
+            {
+                let mut pane_id__ = None;
+                let mut failed__ = None;
+                while let Some(k) = map_.next_key()? {
+                    match k {
+                        GeneratedField::PaneId => {
+                            if pane_id__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("paneId"));
+                            }
+                            pane_id__ = 
+                                Some(map_.next_value::<::pbjson::private::NumberDeserialize<_>>()?.0)
+                            ;
+                        }
+                        GeneratedField::Failed => {
+                            if failed__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("failed"));
+                            }
+                            failed__ = Some(map_.next_value()?);
+                        }
+                    }
+                }
+                Ok(PaneClosed {
+                    pane_id: pane_id__.unwrap_or_default(),
+                    failed: failed__.unwrap_or_default(),
+                })
+            }
+        }
+        deserializer.deserialize_struct("shoji.v1.PaneClosed", FIELDS, GeneratedVisitor)
     }
 }
 impl serde::Serialize for PaneExited {

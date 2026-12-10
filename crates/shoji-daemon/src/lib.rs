@@ -8,9 +8,9 @@
 //! panes, and speaks the protocol in `shoji-protocol` with each client.
 //!
 //! The rest is the daemon's lifecycle, in the places `shoji_protocol::DaemonPaths` names:
-//! [`DaemonLock`] makes sure only one daemon runs per user and channel; [`init_logging`] sends logs to a size-rotated file;
-//! [`mark_inherited_fds_cloexec`] keeps descriptors the daemon inherited out of its
-//! panes; and [`verify_peer`] checks that a client on the socket is the same user.
+//! [`DaemonLock`] makes sure only one daemon runs per user and channel; [`init_logging`]
+//! sends logs to a size-rotated file; and [`mark_inherited_fds_cloexec`] keeps descriptors
+//! the daemon inherited out of its panes.
 
 mod account;
 mod client;
@@ -33,5 +33,5 @@ pub use pane::{
     ScreenVersion, SpawnError,
 };
 pub use pty::{ExitStatus, mark_inherited_fds_cloexec};
-pub use socket::{PeerError, verify_peer};
+pub(crate) use socket::verify_peer;
 pub use stats::LatencySummary;

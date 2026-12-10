@@ -51,7 +51,8 @@ public nonisolated enum WireErrorCode: SwiftProtobuf.Enum, Swift.CaseIterable {
   /// No pane has the given id, and none ever had.
   case paneNotFound // = 4
 
-  /// The pane's program has exited, so it can't take input or be resized.
+  /// The pane's program has exited, or the pane was killed, so it can't take input or be
+  /// resized.
   case paneExited // = 5
 
   /// The pane's program couldn't be started.
@@ -685,12 +686,21 @@ public nonisolated struct WireEvent: Sendable {
     set {event = .paneExited(newValue)}
   }
 
+  public var paneClosed: WirePaneClosed {
+    get {
+      if case .paneClosed(let v)? = event {return v}
+      return WirePaneClosed()
+    }
+    set {event = .paneClosed(newValue)}
+  }
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public nonisolated enum OneOf_Event: Equatable, Sendable {
     case screenUpdate(WireScreenUpdate)
     case titleChanged(WireTitleChanged)
     case paneExited(WirePaneExited)
+    case paneClosed(WirePaneClosed)
 
   }
 
@@ -809,6 +819,10 @@ public nonisolated struct WirePane: Sendable {
   /// has exited.
   public var foregroundJob: String = String()
 
+  /// Set if the pane failed on an error in the daemon, which its log explains. Its
+  /// program was ended and it has no screen; all that's left is to kill it.
+  public var failed: Bool = false
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -882,9 +896,9 @@ public nonisolated struct WireCreateSession: Sendable {
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// The session's name: no other session's, and not only digits, since those are the
-  /// names the daemon gives sessions created without one (their id). Empty lets the
-  /// daemon choose.
+  /// The session's name: no other session's, not only digits, since those are the
+  /// names the daemon gives sessions created without one (their id), at most 256 bytes
+  /// of UTF-8, and without control characters. Empty lets the daemon choose.
   public var name: String = String()
 
   public var pane: WirePaneSpec {
@@ -965,7 +979,8 @@ public nonisolated struct WireResizePane: Sendable {
 }
 
 /// Starts sending this client the pane's events. The first `ScreenUpdate` lists every
-/// row. Attaching twice is the same as attaching once.
+/// row. Attaching to a pane the client is attached to starts over: the next update
+/// lists every row, and pacing starts afresh.
 public nonisolated struct WireAttach: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -1163,9 +1178,10 @@ public nonisolated struct WireCapturePane: Sendable {
 
   public var paneID: UInt64 = 0
 
-  /// How many lines of scrollback above the screen to include, at most: 0 captures only
-  /// the screen. While the program uses the alternate screen (as full-screen programs
-  /// do) there is no scrollback.
+  /// How many rows of scrollback above the screen to include, at most: 0 captures only
+  /// the screen. Rows, not lines: a line the screen wrapped is several rows, joined in
+  /// the text. While the program uses the alternate screen (as full-screen programs do)
+  /// there is no scrollback.
   public var scrollbackLines: UInt32 = 0
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1624,6 +1640,23 @@ public nonisolated struct WirePaneExited: Sendable {
   public init() {}
 
   fileprivate var _status: WireExitStatus? = nil
+}
+
+/// The pane is gone: a client killed it (or its session), or it failed. Every client
+/// attached to it gets this, and then no more of its events.
+public nonisolated struct WirePaneClosed: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var paneID: UInt64 = 0
+
+  /// Set if the pane failed on an error in the daemon rather than being killed.
+  public var failed: Bool = false
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
 }
 
 // MARK: - Code below here is support for the SwiftProtobuf runtime.
@@ -2340,7 +2373,7 @@ nonisolated extension WireDone: SwiftProtobuf.Message, SwiftProtobuf._MessageImp
 
 nonisolated extension WireEvent: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Event"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}screen_update\0\u{3}title_changed\0\u{3}pane_exited\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}screen_update\0\u{3}title_changed\0\u{3}pane_exited\0\u{3}pane_closed\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2387,6 +2420,19 @@ nonisolated extension WireEvent: SwiftProtobuf.Message, SwiftProtobuf._MessageIm
           self.event = .paneExited(v)
         }
       }()
+      case 4: try {
+        var v: WirePaneClosed?
+        var hadOneofValue = false
+        if let current = self.event {
+          hadOneofValue = true
+          if case .paneClosed(let m) = current {v = m; self.event = nil}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.event = .paneClosed(v)
+        }
+      }()
       default: break
       }
     }
@@ -2409,6 +2455,10 @@ nonisolated extension WireEvent: SwiftProtobuf.Message, SwiftProtobuf._MessageIm
     case .paneExited?: try {
       guard case .paneExited(let v)? = self.event else { preconditionFailure() }
       try visitor.visitSingularMessageField(value: v, fieldNumber: 3)
+    }()
+    case .paneClosed?: try {
+      guard case .paneClosed(let v)? = self.event else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 4)
     }()
     case nil: break
     }
@@ -2588,7 +2638,7 @@ nonisolated extension WireSession: SwiftProtobuf.Message, SwiftProtobuf._Message
 
 nonisolated extension WirePane: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Pane"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}size\0\u{1}title\0\u{3}exit_status\0\u{3}foreground_job\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}size\0\u{1}title\0\u{3}exit_status\0\u{3}foreground_job\0\u{1}failed\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2601,6 +2651,7 @@ nonisolated extension WirePane: SwiftProtobuf.Message, SwiftProtobuf._MessageImp
       case 3: try { try decoder.decodeSingularStringField(value: &self.title) }()
       case 4: try { try decoder.decodeSingularMessageField(value: &self._exitStatus) }()
       case 5: try { try decoder.decodeSingularStringField(value: &self.foregroundJob) }()
+      case 6: try { try decoder.decodeSingularBoolField(value: &self.failed) }()
       default: break
       }
     }
@@ -2626,6 +2677,9 @@ nonisolated extension WirePane: SwiftProtobuf.Message, SwiftProtobuf._MessageImp
     if !self.foregroundJob.isEmpty {
       try visitor.visitSingularStringField(value: self.foregroundJob, fieldNumber: 5)
     }
+    if self.failed != false {
+      try visitor.visitSingularBoolField(value: self.failed, fieldNumber: 6)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -2635,6 +2689,7 @@ nonisolated extension WirePane: SwiftProtobuf.Message, SwiftProtobuf._MessageImp
     if lhs.title != rhs.title {return false}
     if lhs._exitStatus != rhs._exitStatus {return false}
     if lhs.foregroundJob != rhs.foregroundJob {return false}
+    if lhs.failed != rhs.failed {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -3997,6 +4052,41 @@ nonisolated extension WirePaneExited: SwiftProtobuf.Message, SwiftProtobuf._Mess
   public static func ==(lhs: WirePaneExited, rhs: WirePaneExited) -> Bool {
     if lhs.paneID != rhs.paneID {return false}
     if lhs._status != rhs._status {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension WirePaneClosed: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".PaneClosed"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}pane_id\0\u{1}failed\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularUInt64Field(value: &self.paneID) }()
+      case 2: try { try decoder.decodeSingularBoolField(value: &self.failed) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.paneID != 0 {
+      try visitor.visitSingularUInt64Field(value: self.paneID, fieldNumber: 1)
+    }
+    if self.failed != false {
+      try visitor.visitSingularBoolField(value: self.failed, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: WirePaneClosed, rhs: WirePaneClosed) -> Bool {
+    if lhs.paneID != rhs.paneID {return false}
+    if lhs.failed != rhs.failed {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

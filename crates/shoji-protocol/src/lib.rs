@@ -34,7 +34,9 @@ mod wire;
 
 pub use access::Access;
 pub use build::{BUILD_ID, DEFAULT_CHANNEL};
-pub use frame::{FrameError, FrameReader, FrameTooLarge, MAX_FRAME_BYTES, write_frame};
+pub use frame::{
+    FrameError, FrameReader, FrameTooLarge, MAX_BODY_BYTES, MAX_FRAME_BYTES, write_frame,
+};
 pub use paths::{Channel, DaemonPaths, PathsError, UnknownChannel};
 pub use version::PROTOCOL_VERSION;
 pub use wire::*;

@@ -30,7 +30,7 @@ A template runs arbitrary commands, so loading one is like running a script.
 Programs (and anything they print, such as a file you `cat`) can emit escape sequences.
 - **Clipboard writes** (OSC 52) are governed by a user setting; **clipboard reads** by programs are off by default.
 - **Hyperlinks** (OSC 8) are shown with their real target before opening.
-- Window/tab **titles** set by programs are sanitized (length-limited, control characters stripped) before display.
+- Window/tab **titles** set by programs are sanitized by the daemon, so every client gets them clean: cut to 256 characters, with control characters and bidirectional-text controls stripped.
 - Nothing in terminal output is ever executed or interpreted as a shoji command.
 - The VT engine is fed untrusted bytes, so it's fuzzed (see [../rust/testing.md](../rust/testing.md#fuzzing)).
 
@@ -42,7 +42,8 @@ permissions and documented.
 
 ### 6. Child processes get a clean inheritance
 Children inherit only what they should: no daemon file descriptors (`O_CLOEXEC` everywhere,
-and `shojid` marks any descriptor it inherited close-on-exec at startup), and an environment
+`shojid` marks any descriptor it inherited close-on-exec at startup, and the child closes
+any other that isn't before it runs the program), and an environment
 the daemon builds for each pane. It starts from the user's account (`HOME`, `USER`,
 `LOGNAME` and `SHELL` from the user database), the system's default `PATH`, and
 `LC_CTYPE=UTF-8` unless the client sets a locale; then come the variables the client asked

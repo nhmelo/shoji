@@ -242,6 +242,19 @@ impl Client {
             other => panic!("expected text, got {other:?}"),
         }
     }
+
+    /// Waits until the pane's screen shows `text`, asking for it rather than attaching,
+    /// so attached panes' events are left alone.
+    async fn wait_for_capture(&mut self, pane: u64, text: &str) {
+        let shown = async {
+            while !self.capture(pane, 0).await.contains(text) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        timeout(TIMEOUT, shown)
+            .await
+            .unwrap_or_else(|_| panic!("the screen shows {text:?} in time"));
+    }
 }
 
 fn input(pane: u64, input: send_input::Input) -> request::Body {
@@ -284,6 +297,7 @@ impl Mirror {
             }
             event::Event::TitleChanged(changed) => self.title = Some(changed.title),
             event::Event::PaneExited(exited) => self.exit = exited.status,
+            event::Event::PaneClosed(closed) => panic!("the mirrored pane closed: {closed:?}"),
         }
     }
 
@@ -485,14 +499,7 @@ async fn a_paced_client_gets_more_only_once_it_has_shown_the_last() {
     screen.apply(client.next_event().await);
 
     client.type_text(pane, "hi\r").await;
-    let answered = async {
-        while !client.capture(pane, 0).await.contains("got:hi") {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    };
-    timeout(TIMEOUT, answered)
-        .await
-        .expect("the program answers");
+    client.wait_for_capture(pane, "got:hi").await;
     assert!(
         client.events.is_empty(),
         "nothing more until the client has shown the first update: {:?}",
@@ -503,6 +510,114 @@ async fn a_paced_client_gets_more_only_once_it_has_shown_the_last() {
     client.ok(shown()).await;
     client.ok(shown()).await;
     screen.wait_for_text(&mut client, "got:hi").await;
+    daemon.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn saying_a_screen_was_shown_twice_lets_through_only_one_round() {
+    let daemon = TestDaemon::start();
+    let mut client = daemon.connect().await;
+    let session = client
+        .create(
+            "work",
+            "read a; echo \"first:$a\"; read b; echo \"second:$b\"; sleep 1000",
+        )
+        .await;
+    let pane = pane_of(&session);
+    client
+        .ok(request::Body::Attach(wire::Attach {
+            pane_id: pane,
+            paced: true,
+        }))
+        .await;
+    let mut screen = Mirror::default();
+    screen.apply(client.next_event().await);
+    let shown = || request::Body::ScreenShown(wire::ScreenShown { pane_id: pane });
+    client.ok(shown()).await;
+    // The second says nothing new: no round has been sent since the first.
+    client.ok(shown()).await;
+
+    client.type_text(pane, "one\r").await;
+    screen.apply(client.next_event().await);
+    client.type_text(pane, "two\r").await;
+    client.wait_for_capture(pane, "second:two").await;
+    assert!(
+        client.events.is_empty(),
+        "nothing more until the client has shown the last round: {:?}",
+        client.events
+    );
+
+    client.ok(shown()).await;
+    screen.wait_for_text(&mut client, "second:two").await;
+    daemon.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_attached_client_hears_that_a_pane_was_killed() {
+    let daemon = TestDaemon::start();
+    let mut killer = daemon.connect().await;
+    let mut watcher = daemon.connect().await;
+    let session = killer.create("work", "sleep 1000").await;
+    let pane = pane_of(&session);
+    killer.attach(pane).await;
+    // Paced and never saying it has shown anything, so it's stuck after its first round.
+    watcher
+        .ok(request::Body::Attach(wire::Attach {
+            pane_id: pane,
+            paced: true,
+        }))
+        .await;
+
+    killer
+        .ok(request::Body::KillPane(wire::KillPane { pane_id: pane }))
+        .await;
+    for client in [&mut killer, &mut watcher] {
+        let closed = timeout(TIMEOUT, async {
+            loop {
+                if let event::Event::PaneClosed(closed) = client.next_event().await {
+                    return closed;
+                }
+            }
+        })
+        .await
+        .expect("the client hears that the pane closed");
+        assert_eq!(
+            closed,
+            wire::PaneClosed {
+                pane_id: pane,
+                failed: false
+            }
+        );
+    }
+    daemon.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn attaching_again_starts_over_with_every_row() {
+    let daemon = TestDaemon::start();
+    let mut client = daemon.connect().await;
+    let session = client.create("work", "echo ready; sleep 1000").await;
+    let pane = pane_of(&session);
+    let attach = || {
+        request::Body::Attach(wire::Attach {
+            pane_id: pane,
+            paced: true,
+        })
+    };
+    client.wait_for_capture(pane, "ready").await;
+    client.ok(attach()).await;
+    let event::Event::ScreenUpdate(first) = client.next_event().await else {
+        panic!("expected a screen update");
+    };
+    assert_eq!(first.rows.len(), 24, "the first update lists every row");
+
+    // Never having said the first was shown, the client attaches again and gets the whole
+    // screen anew.
+    client.ok(attach()).await;
+    let event::Event::ScreenUpdate(update) = client.next_event().await else {
+        panic!("expected a screen update");
+    };
+    assert_eq!(update.rows.len(), 24, "every row of the screen");
     daemon.stop().await;
 }
 
@@ -650,6 +765,18 @@ async fn session_names_are_unique_until_their_session_ends() {
     assert_eq!(error.details.get("name").map(String::as_str), Some("work"));
     let error = client.error(create("7")).await;
     assert_eq!(code(&error), ErrorCode::InvalidRequest, "{error:?}");
+    for bad in ["a\nb".to_owned(), "x".repeat(257)] {
+        let error = client.error(create(&bad)).await;
+        assert_eq!(code(&error), ErrorCode::InvalidRequest, "{error:?}");
+    }
+    assert_eq!(
+        client
+            .create(&"x".repeat(256), "sleep 1000")
+            .await
+            .name
+            .len(),
+        256
+    );
 
     let unnamed = client.create("", "sleep 1000").await;
     let also_unnamed = client.create("", "sleep 1000").await;

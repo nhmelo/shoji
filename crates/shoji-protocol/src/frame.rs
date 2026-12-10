@@ -11,6 +11,12 @@ use prost::Message;
 /// while bounding what a broken or hostile peer can make the other side buffer.
 pub const MAX_FRAME_BYTES: usize = 4 * 1024 * 1024;
 
+/// The largest body of a reply or an event, in bytes, that still fits in a frame once
+/// wrapped: the envelope around it (field tags, lengths, a request id) adds a few dozen
+/// bytes at most. A sender that can shorten what it sends, such as by sending fewer rows,
+/// keeps the body within this.
+pub const MAX_BODY_BYTES: usize = MAX_FRAME_BYTES - 64;
+
 /// The length prefix.
 const PREFIX_BYTES: usize = 4;
 

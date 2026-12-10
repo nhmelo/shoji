@@ -232,8 +232,11 @@ fn size(pane: &Pane) -> String {
 }
 
 /// How the pane's program is doing: "running", followed by the job in the foreground
-/// if the program started one, or how it ended.
+/// if the program started one, how it ended, or "failed" if the pane did.
 fn status(pane: &Pane) -> String {
+    if pane.failed {
+        return "failed".to_owned();
+    }
     match pane.exit_status.and_then(|exit| exit.status) {
         None if pane.foreground_job.is_empty() => "running".to_owned(),
         None => format!("running {}", pane.foreground_job),
@@ -259,6 +262,7 @@ mod tests {
                 status: Some(status),
             }),
             foreground_job: String::new(),
+            failed: false,
         }
     }
 
@@ -280,7 +284,14 @@ mod tests {
             Session {
                 id: 12,
                 name: "build server".into(),
-                panes: vec![pane(3, Some(exit_status::Status::Signal(9)))],
+                panes: vec![
+                    pane(3, Some(exit_status::Status::Signal(9))),
+                    Pane {
+                        size: None,
+                        failed: true,
+                        ..pane(4, None)
+                    },
+                ],
             },
         ];
         insta::assert_snapshot!(sessions_table(&sessions), @r"
@@ -288,6 +299,7 @@ mod tests {
         1        work          1     80x24  running vim  vim notes.md
         1        work          2     80x24  exited 0
         12       build server  3     80x24  signal 9
+        12       build server  4            failed
         ");
     }
 

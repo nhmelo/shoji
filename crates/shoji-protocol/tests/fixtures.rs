@@ -14,8 +14,8 @@ use shoji_protocol::{
     Attach, CapturePane, CapturedText, ClientHello, ClientMessage, ClientStats, CreateSession,
     Cursor, CursorPosition, CursorShape, DaemonHello, DaemonMessage, Detach, Done, Error,
     ErrorCode, Event, ExitStatus, FetchRows, FrameReader, GetStats, GridSize, KeyAction, KeyEvent,
-    KillPane, KillSession, Latency, ListSessions, Modifiers, PROTOCOL_VERSION, Pane, PaneExited,
-    PaneSpec, PaneStats, Reply, Request, ResizePane, Row, Rows, ScreenRow, ScreenShown,
+    KillPane, KillSession, Latency, ListSessions, Modifiers, PROTOCOL_VERSION, Pane, PaneClosed,
+    PaneExited, PaneSpec, PaneStats, Reply, Request, ResizePane, Row, Rows, ScreenRow, ScreenShown,
     ScreenUpdate, SendInput, Session, SessionList, Stats, Style, StyleRun, TitleChanged, Underline,
     client_message, daemon_message, event, exit_status, reply, request, send_input, write_frame,
 };
@@ -109,6 +109,7 @@ fn pane() -> Pane {
         title: "vim README.md".into(),
         exit_status: None,
         foreground_job: "vim".into(),
+        failed: false,
     }
 }
 
@@ -117,6 +118,19 @@ fn session() -> Session {
         id: 3,
         name: "work".into(),
         panes: vec![pane()],
+    }
+}
+
+/// An unnamed session whose one pane failed.
+fn failed_session() -> Session {
+    Session {
+        id: 4,
+        name: "4".into(),
+        panes: vec![Pane {
+            id: 9,
+            failed: true,
+            ..Pane::default()
+        }],
     }
 }
 
@@ -375,7 +389,7 @@ fn reply_samples() -> Vec<(&'static str, Sample)> {
             reply(
                 1,
                 R::Sessions(SessionList {
-                    sessions: vec![session()],
+                    sessions: vec![session(), failed_session()],
                 }),
             ),
         ),
@@ -470,6 +484,13 @@ fn event_samples() -> Vec<(&'static str, Sample)> {
                 status: Some(ExitStatus {
                     status: Some(exit_status::Status::Code(1)),
                 }),
+            })),
+        ),
+        (
+            "event-pane-closed",
+            event(event::Event::PaneClosed(PaneClosed {
+                pane_id: 9,
+                failed: true,
             })),
         ),
         (

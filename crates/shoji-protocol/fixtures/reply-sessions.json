@@ -17,6 +17,16 @@
               "foregroundJob": "vim"
             }
           ]
+        },
+        {
+          "id": "4",
+          "name": "4",
+          "panes": [
+            {
+              "id": "9",
+              "failed": true
+            }
+          ]
         }
       ]
     }

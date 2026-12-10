@@ -119,6 +119,7 @@ message Event {
     ScreenUpdate screen_update = 1;
     TitleChanged title_changed = 2;
     PaneExited pane_exited = 3;
+    PaneClosed pane_closed = 4;
   }
 }
 
@@ -143,7 +144,8 @@ enum ErrorCode {
   ERROR_CODE_SESSION_NOT_FOUND = 3;
   // No pane has the given id, and none ever had.
   ERROR_CODE_PANE_NOT_FOUND = 4;
-  // The pane's program has exited, so it can't take input or be resized.
+  // The pane's program has exited, or the pane was killed, so it can't take input or be
+  // resized.
   ERROR_CODE_PANE_EXITED = 5;
   // The pane's program couldn't be started.
   ERROR_CODE_SPAWN_FAILED = 6;
@@ -197,6 +199,9 @@ message Pane {
   // started from a shell; empty when the program itself is in the foreground, or it
   // has exited.
   string foreground_job = 5;
+  // Set if the pane failed on an error in the daemon, which its log explains. Its
+  // program was ended and it has no screen; all that's left is to kill it.
+  bool failed = 6;
 }
 
 // How a pane's program ended.
@@ -221,9 +226,9 @@ message PaneSpec {
 
 // Creates a session with one pane. Answered with the new `Session`.
 message CreateSession {
-  // The session's name: no other session's, and not only digits, since those are the
-  // names the daemon gives sessions created without one (their id). Empty lets the
-  // daemon choose.
+  // The session's name: no other session's, not only digits, since those are the
+  // names the daemon gives sessions created without one (their id), at most 256 bytes
+  // of UTF-8, and without control characters. Empty lets the daemon choose.
   string name = 1;
   PaneSpec pane = 2;
   // The pane's initial size. Unset is 24 rows by 80 columns.
@@ -251,7 +256,8 @@ message ResizePane {
 // ---------------------------------------------------------------------------------
 
 // Starts sending this client the pane's events. The first `ScreenUpdate` lists every
-// row. Attaching twice is the same as attaching once.
+// row. Attaching to a pane the client is attached to starts over: the next update
+// lists every row, and pacing starts afresh.
 message Attach {
   uint64 pane_id = 1;
   // Whether the client paces the updates: after each round of events, the daemon sends
@@ -328,9 +334,10 @@ message Modifiers {
 // lines joined, trailing spaces removed. Answered with `CapturedText`.
 message CapturePane {
   uint64 pane_id = 1;
-  // How many lines of scrollback above the screen to include, at most: 0 captures only
-  // the screen. While the program uses the alternate screen (as full-screen programs
-  // do) there is no scrollback.
+  // How many rows of scrollback above the screen to include, at most: 0 captures only
+  // the screen. Rows, not lines: a line the screen wrapped is several rows, joined in
+  // the text. While the program uses the alternate screen (as full-screen programs do)
+  // there is no scrollback.
   uint32 scrollback_lines = 2;
 }
 
@@ -534,4 +541,12 @@ message TitleChanged {
 message PaneExited {
   uint64 pane_id = 1;
   ExitStatus status = 2;
+}
+
+// The pane is gone: a client killed it (or its session), or it failed. Every client
+// attached to it gets this, and then no more of its events.
+message PaneClosed {
+  uint64 pane_id = 1;
+  // Set if the pane failed on an error in the daemon rather than being killed.
+  bool failed = 2;
 }
