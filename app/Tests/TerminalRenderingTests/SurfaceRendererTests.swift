@@ -3,7 +3,8 @@ import Testing
 
 @testable import TerminalRendering
 
-/// The display-link side: a surface draws once per change, then goes idle.
+/// The frame loop: a surface draws once per change, then goes idle. Tests have no window,
+/// so no display link; they draw as its callback would.
 @MainActor
 struct SurfaceRendererTests {
     let harness: RenderHarness
@@ -22,25 +23,27 @@ struct SurfaceRendererTests {
         #expect(renderer.isIdle)
     }
 
-    @Test func drawsOnceForNewContentThenGoesIdle() async throws {
+    @Test func drawsOnceForNewContentThenGoesIdle() {
         renderer.show(FrameRendererTests.styledText)
         #expect(!renderer.isIdle)
 
-        try await waitUntil { renderer.isIdle }
+        renderer.drawIfNeeded()
+        #expect(renderer.isIdle)
     }
 
-    @Test func drawsWhenTheScrollOffsetChanges() async throws {
+    @Test func drawsWhenTheScrollOffsetChanges() {
         renderer.show(FrameRendererTests.styledText)
-        try await waitUntil { renderer.isIdle }
+        renderer.drawIfNeeded()
 
         renderer.scrollOffset = 0
         let idleForSameOffset = renderer.isIdle
         renderer.scrollOffset = 3.5
         let idleForNewOffset = renderer.isIdle
-        try await waitUntil { renderer.isIdle }
+        renderer.drawIfNeeded()
 
         #expect(idleForSameOffset)
         #expect(!idleForNewOffset)
+        #expect(renderer.isIdle)
     }
 
     @Test func fitsWholeCellsAndPlacesThemInPoints() {
@@ -54,22 +57,5 @@ struct SurfaceRendererTests {
                 == CGRect(
                     x: Double(cell.width) * 3 / 2, y: Double(cell.height) * 2 / 2,
                     width: Double(cell.width) / 2, height: Double(cell.height) / 2))
-    }
-
-    /// Waits for `condition` to hold, failing after `timeout`. The display link calls back
-    /// on the main run loop, which runs while this task is suspended.
-    private func waitUntil(
-        timeout: Duration = .seconds(5),
-        sourceLocation: SourceLocation = #_sourceLocation,
-        _ condition: () -> Bool
-    ) async throws {
-        let deadline = ContinuousClock.now + timeout
-        while !condition() {
-            guard ContinuousClock.now < deadline else {
-                Issue.record("timed out after \(timeout)", sourceLocation: sourceLocation)
-                return
-            }
-            try await Task.sleep(for: .milliseconds(5))
-        }
     }
 }

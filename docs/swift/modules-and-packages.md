@@ -15,7 +15,7 @@ A module is created in the change that gives it real code, never as an empty pla
 | `ShojiProtocol` | exists | Wire types (generated from the protocol schema by `cargo xtask codegen`), framing | SwiftProtobuf |
 | `ShojiClient` | exists | The connection to the daemon (`DaemonClient`): finding and starting it, the handshake, request/reply, events, reconnection | `ShojiProtocol`, Network, Synchronization |
 | `WorkspaceModel` | exists | The app's mirror of daemon state (`WorkspaceStore`), intents, focus and layout logic; converts wire types to the app's own, and screen updates to `ScreenSnapshot`s off the main thread; keeps the scrollback near the view and fetches ahead of it | `ShojiClient`, `ShojiProtocol`, `TerminalRendering`, Observation |
-| `TerminalRendering` | exists | `ScreenSnapshot` (what to draw), the Metal renderer, glyph atlas and frame building; the shaders in `Shaders/` | Metal, QuartzCore, Core Text, Core Graphics, `os` (signposts) |
+| `TerminalRendering` | exists | `ScreenSnapshot` (what to draw), the Metal renderer, glyph atlas and frame building; the shaders in `Shaders/` | Metal, QuartzCore, AppKit (the host view's display link), Core Text, Core Graphics, `os` (signposts) |
 | `WorkspaceUI` | exists | AppKit windows, splits, pane views, input, menus; SwiftUI settings | All of the above, AppKit, SwiftUI |
 | `ShojiApp` (executable) | exists | App lifecycle, wiring dependencies together | All of the above, AppKit, Metal |
 

@@ -1,6 +1,7 @@
 import AppKit
 import TerminalRendering
 import WorkspaceModel
+import os
 
 /// The view that shows the pane on show and takes its keyboard input.
 ///
@@ -25,6 +26,7 @@ final class TerminalView: NSView {
         self.store = store
         super.init(frame: .zero)
         wantsLayer = true
+        renderer.drawInStep(with: self)
         markedTextLabel.isHidden = true
         markedTextLabel.drawsBackground = true
         addSubview(markedTextLabel)
@@ -104,22 +106,62 @@ final class TerminalView: NSView {
     /// back to the bottom while it was still coming.
     private var ignoresMomentum = false
 
+    /// The wheel rows still to scroll, eased over the next refreshes.
+    private var wheelGlide = WheelGlide()
+
+    /// Steps ``wheelGlide`` at each refresh of the view's display while it glides; `nil`
+    /// outside a window.
+    private var glideLink: CADisplayLink?
+
     override func scrollWheel(with event: NSEvent) {
         if event.phase == .began || event.phase == .mayBegin {
             ignoresMomentum = false
         }
         if ignoresMomentum, !event.momentumPhase.isEmpty { return }
-        // Trackpads and Magic Mice report points, and their momentum continues the
-        // gesture; wheels report lines.
+        // A trackpad or Magic Mouse gesture, and its momentum, follow the fingers as they
+        // come. A wheel's notches (in lines, or points from some mouse drivers) carry no
+        // gesture phase, and glide.
         let rows =
             event.hasPreciseScrollingDeltas
             ? event.scrollingDeltaY / renderer.rowHeight : event.scrollingDeltaY
-        store.scroll(by: rows)
+        inputSignposter.emitEvent(
+            "Scroll",
+            "\(rows, format: .fixed(precision: 2)) rows, phase \(event.phase.rawValue), momentum \(event.momentumPhase.rawValue)"
+        )
+        if event.phase.isEmpty, event.momentumPhase.isEmpty {
+            wheelGlide.add(rows)
+            glideLink?.isPaused = false
+        } else {
+            wheelGlide.stop()
+            store.scroll(by: rows)
+        }
+    }
+
+    @objc private func stepGlide(_ link: CADisplayLink) {
+        let rows = wheelGlide.rows(
+            forFrameAt: link.targetTimestamp, refresh: link.targetTimestamp - link.timestamp)
+        if rows != 0 {
+            store.scroll(by: rows)
+        }
+        link.isPaused = !wheelGlide.isGliding
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // The link holds the view, so it's made only while the view is in a window.
+        glideLink?.invalidate()
+        glideLink = nil
+        guard window != nil else { return }
+        let link = displayLink(target: self, selector: #selector(stepGlide(_:)))
+        link.isPaused = !wheelGlide.isGliding
+        link.add(to: .main, forMode: .common)
+        glideLink = link
     }
 
     /// Sends `input` to the pane on show, which brings the view back to the bottom.
     private func send(_ input: PaneInput) {
         ignoresMomentum = true
+        wheelGlide.stop()
         store.send(input)
     }
 

@@ -16,8 +16,8 @@ pixel by pixel.
 ScreenSnapshot (immutable, Sendable)   ← built from daemon updates, off the main thread
         │
         ▼
-SurfaceRenderer  – owns the CAMetalLayer and a CAMetalDisplayLink; draws at the next
-        │          refresh after a change (snapshot, scroll offset, size or scale)
+SurfaceRenderer  – owns the CAMetalLayer and the host view's display link; draws at the
+        │          next refresh after a change (snapshot, scroll offset, size or scale)
         ▼
 FrameRenderer    – builds instance data from the snapshot into a ring slot (only when the
         │          content, scale or atlas changed) and encodes three instanced draws
@@ -27,13 +27,14 @@ GlyphAtlas       – rasterizes each glyph once with Core Text (TerminalFont) an
 
 The renderer consumes **immutable snapshots**. It never reads mutable model state that
 another thread may be changing. `SurfaceRenderer` is the module's interface; the host view
-embeds its `layer`, calls `show(_:)`, sets `scrollOffset` and calls `resize(to:scale:)`.
+embeds its `layer`, calls `drawInStep(with:)` once, calls `show(_:)`, sets `scrollOffset` and
+calls `resize(to:scale:)`.
 `FrameRenderer` draws into any texture, which is how the tests render offscreen.
 
 ## Rules
 
 ### 1. Drive frames from the display, draw only when needed
-- Use the display-synchronized link (`CAMetalDisplayLink`, or the `NSView` display link) so frames align with the screen's refresh, including 120 Hz ProMotion.
+- Use the host view's display link (`NSView.displayLink(target:selector:)`) and draw into `layer.nextDrawable()`, so frames align with the refresh of whichever display the view is on, including 120 Hz ProMotion. Not `CAMetalDisplayLink`: in a real window it gave three frames, then none for about a second (its drawables weren't returned), so scrolling updated about once a second.
 - **Render only when something changed** (new snapshot, scroll offset, cursor blink, selection). An idle terminal draws nothing.
 
 ### 2. Zero allocations in steady state
@@ -54,6 +55,7 @@ quads**, one draw call per layer, not per cell or per line.
 ### 5. Scrolling is pixel-precise and local
 - Scroll offsets are in **pixels**, not lines. The shader applies a sub-line offset, so motion is continuous.
 - Use `NSEvent.scrollingDeltaY` with `hasPreciseScrollingDeltas`, and honor the **momentum phase** so trackpad inertia feels like the rest of macOS. Never round to whole lines during a gesture.
+- **A wheel glides.** Events with no gesture phase (`phase` and `momentumPhase` empty) are wheel notches, in lines or, from some mouse drivers, in points. Moved at once they jump, so `WheelGlide` eases the view to where the notches say: a critically damped spring (stiffness 13, so a notch settles in about 0.36 s, chosen by feel), stepped by the view's display link only while it glides. A notch mid-glide keeps the current speed. Trackpad and Magic Mouse gestures follow the fingers 1:1.
 - The app keeps enough scrollback **locally** to scroll without waiting on the daemon, and prefetches more ahead of the viewport. Scrolling never blocks on a round trip.
 - How it's done: `WorkspaceStore.screen` is a snapshot of the rows on view plus a screen above and below, and an offset in rows into it. Within the snapshot, a scroll only moves the offset, and the window controller sets `scrollOffset` without a new `show(_:)`. Rows not fetched yet are blank until they arrive. The store fetches three screens of rows each way (`FetchRows`, by row number) and forgets rows far from the view. Input sends the view back to the bottom, and the rest of that flick's momentum is ignored.
 
@@ -73,7 +75,7 @@ quads**, one draw call per layer, not per cell or per line.
 
 ## How `TerminalRendering` does it
 
-- **The frame loop runs on the main thread.** The `CAMetalDisplayLink` is on the main run loop and is paused whenever nothing is left to draw, so an idle surface wakes nothing. A full screen builds well inside the 2 ms main-thread budget (see [measurements](#measurements)), so there is no render thread. Move frame building off the main thread when a measurement says so, for example with many visible surfaces.
+- **The frame loop runs on the main thread.** The view's display link is on the main run loop and is paused whenever nothing is left to draw, so an idle surface wakes nothing. `nextDrawable()` could wait (up to its one-second timeout) only if every drawable were still on screen or queued for it, which at one frame per refresh doesn't happen; a frame with no drawable is skipped (signpost `No drawable`) and retried. A full screen builds well inside the 2 ms main-thread budget (see [measurements](#measurements)), so there is no render thread. Move frame building off the main thread when a measurement says so, for example with many visible surfaces.
 - **The GPU is never waited on.** Three ring slots are guarded by a semaphore that is only polled. When the GPU holds all three, the frame is skipped and retried at the next refresh.
 - **Only what changed is rebuilt.** Instance data is rebuilt for new content, a new scale or a replaced atlas. A scroll-only frame redraws the last slot with a new offset. Each new snapshot rebuilds the whole screen for now; build from dirty rows when measurements call for it.
 - **Three draw calls.** First backgrounds, then the block cursor last among them so it covers both halves of a wide grapheme. Then glyphs. Then underlines, strikethroughs and bar or underline cursors. The vertex shader reads instances from `device` buffers by `instance_id`, with no vertex descriptors. The Swift instance structs mirror the shader's, and a test checks their sizes.
@@ -108,14 +110,23 @@ encoders from its own pools.
 
 `FrameBudgetTests` renders the same screen on every `cargo xtask test`. That run is a debug
 build, so it checks only the GPU times and the scroll-only CPU time against the budget.
-Presenting through the display link in a real window isn't measured yet; that needs the
-surface view.
+
+**In a real window** (release app, 800 × 532 points on a 60 Hz display, wheel scrolling
+through a 10,000-row scrollback, Instruments' Hitches and `os_signpost`): 127 frames while
+gliding, 109 of the 126 gaps between them exactly one refresh, the rest between separate
+glides; no hitches; no frame skipped for a drawable or a GPU slot. Encoding took 0.04 ms
+median, 1.2 ms at most. Trackpad gestures weren't measured (no trackpad to hand; the
+automation's events are wheel notches).
+
+The signposts to read a scroll by: `Scroll` (each event, with its rows and phases) and
+`Offset` (each new position handed to the renderer) in category `input`; `Build`, `Encode`,
+`Present`, and `No drawable` or `GPU behind` for a skipped frame, in category `render`.
 
 ## Red flags
 
 - Allocation, shader compilation or font loading inside the frame callback.
 - One draw call per cell or line.
-- Scrolling quantized to lines during a trackpad gesture.
+- Scrolling quantized to lines during a trackpad gesture, or a wheel notch moved in one frame.
 - The renderer reading mutable model state.
 - Redrawing continuously while idle.
 

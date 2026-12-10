@@ -84,6 +84,8 @@ final class WorkspaceWindowController: NSWindowController {
                         shown = screen.snapshotID
                     }
                     renderer.scrollOffset = screen.offset * renderer.rowHeight
+                    inputSignposter.emitEvent(
+                        "Offset", "\(screen.offset, format: .fixed(precision: 2)) rows")
                 }
             })
         observing.append(
