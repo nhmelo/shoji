@@ -103,19 +103,7 @@ const LEAK_MARGIN: i32 = 1024;
 /// Returns an error if the PTY can't be set up or the program can't be started, for
 /// example because it doesn't exist or its working directory doesn't.
 pub(crate) fn spawn(mut command: Command, size: GridSize) -> io::Result<(Pty, Process)> {
-    let master = rustix::fs::open(
-        "/dev/ptmx",
-        OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC | OFlags::NONBLOCK,
-        Mode::empty(),
-    )?;
-    rustix::pty::grantpt(&master)?;
-    rustix::pty::unlockpt(&master)?;
-    let name = rustix::pty::ptsname(&master, Vec::new())?;
-    let tty = rustix::fs::open(
-        name.as_c_str(),
-        OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC,
-        Mode::empty(),
-    )?;
+    let (master, tty) = open_terminal_pair()?;
     termios::tcsetwinsize(&tty, winsize(size))?;
     // Lets the line editor erase a whole UTF-8 character, as programs expect today.
     let mut modes = termios::tcgetattr(&tty)?;
@@ -401,6 +389,44 @@ impl Drop for Process {
     }
 }
 
+/// The error macOS's kernel uses inside `open` to mean "start the open again"
+/// (`EREDRIVEOPEN`). When many PTYs open at once, opening `/dev/ptmx` can return it
+/// instead of retrying.
+const REDRIVE_OPEN: i32 = -6;
+
+/// How many times an open of `/dev/ptmx` is retried after [`REDRIVE_OPEN`]. Under heavy
+/// contention a retry almost always succeeds the first time; the limit only stops a
+/// kernel that kept returning it from hanging the caller.
+const REDRIVE_ATTEMPTS: usize = 100;
+
+/// Opens a new PTY: its master, nonblocking, and the terminal the program will use.
+/// Both are closed on exec.
+fn open_terminal_pair() -> io::Result<(OwnedFd, OwnedFd)> {
+    let mut attempts = 1;
+    let master = loop {
+        let opened = rustix::fs::open(
+            "/dev/ptmx",
+            OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC | OFlags::NONBLOCK,
+            Mode::empty(),
+        );
+        match opened {
+            Err(error) if error.raw_os_error() == REDRIVE_OPEN && attempts < REDRIVE_ATTEMPTS => {
+                attempts += 1;
+            }
+            opened => break opened?,
+        }
+    };
+    rustix::pty::grantpt(&master)?;
+    rustix::pty::unlockpt(&master)?;
+    let name = rustix::pty::ptsname(&master, Vec::new())?;
+    let tty = rustix::fs::open(
+        name.as_c_str(),
+        OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?;
+    Ok((master, tty))
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -424,6 +450,22 @@ mod tests {
             if *event.metadata().level() <= Level::WARN {
                 self.0.fetch_add(1, Ordering::Relaxed);
             }
+        }
+    }
+
+    #[test]
+    fn terminals_open_while_many_others_are_opening() {
+        let threads: Vec<_> = (0..16)
+            .map(|_| {
+                std::thread::spawn(|| {
+                    for _ in 0..1000 {
+                        open_terminal_pair().expect("a terminal opens");
+                    }
+                })
+            })
+            .collect();
+        for thread in threads {
+            thread.join().expect("every terminal opened");
         }
     }
 
