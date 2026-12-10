@@ -76,7 +76,7 @@ impl Workspace {
     ///
     /// Returns [`Error::Prerequisites`] if any check failed.
     pub fn doctor(&self) -> Result<(), Error> {
-        let diagnosis = Toolchain::diagnose(&self.root);
+        let diagnosis = Toolchain::diagnose();
         output::diagnosis(&diagnosis);
         if diagnosis.is_healthy() {
             Ok(())
@@ -96,7 +96,7 @@ impl Workspace {
     pub fn setup(&self) -> Result<(), Error> {
         toolchain::install_pinned_tools(&self.root)?;
         self.doctor()?;
-        let toolchain = Toolchain::resolve(&self.root)?;
+        let toolchain = Toolchain::resolve()?;
         output::step("Fetching the pinned Swift packages");
         toolchain
             .xcrun("swift")
@@ -111,7 +111,7 @@ impl Workspace {
     ///
     /// Returns an error if a prerequisite is missing or a generator fails.
     pub fn codegen(&self) -> Result<(), Error> {
-        let toolchain = Toolchain::resolve(&self.root)?;
+        let toolchain = Toolchain::resolve()?;
         codegen::regenerate(&toolchain, &self.root)
     }
 
@@ -124,7 +124,7 @@ impl Workspace {
     ///
     /// Returns an error if a prerequisite is missing or any build step fails.
     pub fn build(&self, options: BuildOptions) -> Result<PathBuf, Error> {
-        let toolchain = Toolchain::resolve(&self.root)?;
+        let toolchain = Toolchain::resolve()?;
         self.build_bundle(&toolchain, options)
     }
 
@@ -144,20 +144,22 @@ impl Workspace {
     ///
     /// Returns an error if a prerequisite is missing or any test fails.
     pub fn test(&self) -> Result<(), Error> {
-        let toolchain = Toolchain::resolve(&self.root)?;
+        let toolchain = Toolchain::resolve()?;
         self.run_tests(&toolchain)
     }
 
-    /// Runs every Rust test under AddressSanitizer, with the pinned nightly toolchain.
+    /// Runs every Rust test under AddressSanitizer, with the pinned nightly toolchain, then
+    /// every Swift test under AddressSanitizer and again under ThreadSanitizer.
     ///
     /// Slower than `test`, so it isn't part of `check`. Run it for any change to `unsafe`
-    /// code or FFI (docs/rust/unsafe-and-ffi.md).
+    /// code, FFI, Swift concurrency or the renderer (docs/rust/unsafe-and-ffi.md,
+    /// docs/swift/tooling.md).
     ///
     /// # Errors
     ///
     /// Returns an error if a prerequisite is missing or any test fails.
     pub fn sanitize(&self) -> Result<(), Error> {
-        Toolchain::resolve(&self.root)?;
+        let toolchain = Toolchain::resolve()?;
         output::step("Testing Rust under AddressSanitizer");
         Invocation::new("rustup")
             .args(["run", SANITIZER_TOOLCHAIN, "cargo", "test", "--workspace", "--locked"])
@@ -168,7 +170,11 @@ impl Workspace {
             .env("RUSTDOCFLAGS", "-Zsanitizer=address")
             .current_dir(&self.root)
             .run()?;
-        output::success("No memory errors found");
+        let build_id = BuildId::read(&self.root)?;
+        for sanitizer in [SwiftSanitizer::Address, SwiftSanitizer::Thread] {
+            self.test_swift(&toolchain, &build_id, Some(sanitizer))?;
+        }
+        output::success("No memory errors or data races found");
         Ok(())
     }
 
@@ -181,7 +187,7 @@ impl Workspace {
     ///
     /// Returns an error if a prerequisite is missing or a target crashes.
     pub fn fuzz(&self, seconds: u32) -> Result<(), Error> {
-        let toolchain = Toolchain::resolve(&self.root)?;
+        let toolchain = Toolchain::resolve()?;
         let fuzz_dir = self.root.join("fuzz");
         let out_dir = self.root.join("target/fuzz");
         let targets = toolchain
@@ -227,13 +233,13 @@ impl Workspace {
 
     /// Runs every check in the definition of done, fastest first.
     ///
-    /// This is exactly what CI runs.
+    /// CI, once there is one, runs exactly this and nothing else.
     ///
     /// # Errors
     ///
     /// Returns an error at the first check that fails.
     pub fn check(&self) -> Result<(), Error> {
-        let toolchain = Toolchain::resolve(&self.root)?;
+        let toolchain = Toolchain::resolve()?;
 
         output::step("Checking formatting");
         self.cargo().args(["fmt", "--all", "--check"]).run()?;
@@ -321,19 +327,39 @@ impl Workspace {
             .args(["test", "--doc", "--workspace", "--locked"])
             .run()?;
 
+        self.test_swift(toolchain, &build_id, None)
+    }
+
+    /// Runs every Swift test, built with `sanitizer` if one is given, against a debug
+    /// daemon stamped with `build_id`.
+    fn test_swift(
+        &self,
+        toolchain: &Toolchain,
+        build_id: &BuildId,
+        sanitizer: Option<SwiftSanitizer>,
+    ) -> Result<(), Error> {
         let shader_library = shaders::compile(toolchain, &self.root)?;
-        let (daemon, _) = self.build_rust_helpers(&build_id, Channel::Dev, Profile::Debug)?;
-        output::step("Testing Swift");
+        let (daemon, _) = self.build_rust_helpers(build_id, Channel::Dev, Profile::Debug)?;
+        let package_args = match sanitizer {
+            None => {
+                output::step("Testing Swift");
+                swift_package_args(&self.root, Profile::Debug)
+            }
+            Some(sanitizer) => {
+                output::step(&format!("Testing Swift under {}", sanitizer.title()));
+                sanitized_swift_package_args(&self.root, sanitizer)
+            }
+        };
         // Building first keeps a slow cold build out of the tests' time limit.
         toolchain
             .xcrun("swift")
             .args(["build", "--build-tests"])
-            .args(swift_package_args(&self.root, Profile::Debug))
+            .args(&package_args)
             .run()?;
         toolchain
             .xcrun("swift")
             .args(["test", "--skip-build"])
-            .args(swift_package_args(&self.root, Profile::Debug))
+            .args(&package_args)
             .env(shaders::LIBRARY_ENV, shader_library)
             .env(DAEMON_ENV, daemon)
             .run_within(SWIFT_TEST_LIMIT)
@@ -394,10 +420,9 @@ impl Workspace {
             .join(format!("{}-{}", options.channel, options.profile))
     }
 
-    /// The `cargo` that is running this task, so nested builds use the pinned toolchain.
+    /// The `cargo` that is running this task, in the workspace.
     fn cargo(&self) -> Invocation {
-        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-        Invocation::new(cargo).current_dir(&self.root)
+        Invocation::new(toolchain::cargo_path()).current_dir(&self.root)
     }
 }
 
@@ -438,13 +463,51 @@ pub(crate) fn swift_package_args(root: &Path, profile: Profile) -> Vec<String> {
         Profile::Debug => "debug",
         Profile::Release => "release",
     };
+    package_args(root, "target/swift", configuration)
+}
+
+/// A sanitizer the Swift tests can be built with. Each needs its own build: they can't
+/// be combined, and instrumented objects can't be mixed with plain ones.
+#[derive(Debug, Clone, Copy)]
+enum SwiftSanitizer {
+    Address,
+    Thread,
+}
+
+impl SwiftSanitizer {
+    /// The name `swift build --sanitize` takes.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Address => "address",
+            Self::Thread => "thread",
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::Address => "AddressSanitizer",
+            Self::Thread => "ThreadSanitizer",
+        }
+    }
+}
+
+/// Like [`swift_package_args`] for a debug build, but instrumented with `sanitizer` and
+/// kept in its own directory under `target/`.
+fn sanitized_swift_package_args(root: &Path, sanitizer: SwiftSanitizer) -> Vec<String> {
+    let name = sanitizer.name();
+    let mut args = package_args(root, &format!("target/swift-{name}"), "debug");
+    args.push(format!("--sanitize={name}"));
+    args
+}
+
+fn package_args(root: &Path, scratch: &str, configuration: &str) -> Vec<String> {
     vec![
         "--package-path".into(),
         root.join("app").display().to_string(),
         "--scratch-path".into(),
-        root.join("target/swift").display().to_string(),
+        root.join(scratch).display().to_string(),
         "--cache-path".into(),
-        root.join(".tools/swiftpm").display().to_string(),
+        toolchain::tools_dir().join("swiftpm").display().to_string(),
         "--configuration".into(),
         configuration.into(),
     ]

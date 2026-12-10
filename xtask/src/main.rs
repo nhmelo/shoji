@@ -30,7 +30,8 @@ enum Task {
     Codegen,
     /// Runs every Rust and Swift test.
     Test,
-    /// Runs every Rust test under AddressSanitizer (for changes to unsafe code).
+    /// Runs the tests under sanitizers: Rust and Swift under AddressSanitizer, Swift under
+    /// ThreadSanitizer (for changes to unsafe code, FFI, concurrency or the renderer).
     Sanitize,
     /// Fuzzes every target in `fuzz/` (for changes to code that parses outside bytes).
     Fuzz {

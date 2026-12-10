@@ -11,11 +11,11 @@ use crate::{BuildOptions, Error};
 /// Which installation a build belongs to.
 ///
 /// The channel keeps development builds away from the installation that holds the
-/// user's real sessions: it decides the app's bundle identity now, and the daemon's
-/// socket, lock and log locations once the daemon exists.
+/// user's real sessions: it decides the app's bundle identity, and, stamped into the
+/// daemon and CLI as `SHOJI_CHANNEL`, the daemon's socket, lock and log locations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Channel {
-    /// Builds made while working on shoji. `cargo xtask run` always uses this.
+    /// Builds made while working on shoji, and the default for `build` and `run`.
     Dev,
     /// The installation used day to day.
     Release,

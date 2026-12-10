@@ -32,12 +32,12 @@ Everything goes through `cargo xtask` (a Cargo alias for the `xtask` crate):
 | `cargo xtask doctor` | Checks every prerequisite and its version; prints the fix for each problem |
 | `cargo xtask setup` | Installs every pinned tool and download ([tools layout](#tools-layout)), skipping any already right |
 | `cargo xtask build [--release] [--channel dev\|release]` | Builds and signs `target/bundle/<channel>-<profile>/shoji.app` |
-| `cargo xtask run [--release]` | Builds, then opens the app |
+| `cargo xtask run [--release] [--channel dev\|release]` | Builds, then opens the app |
 | `cargo xtask codegen` | Regenerates committed [generated code](#generated-code) |
 | `cargo xtask test` | All Rust and Swift tests. A hung test fails the run instead of stalling it: nextest kills any Rust test still running after 2 minutes (`.config/nextest.toml`), and the Swift tests are stopped if they run for 5 minutes in all (`SWIFT_TEST_LIMIT` in `xtask/src/lib.rs`) |
-| `cargo xtask sanitize` | All Rust tests under AddressSanitizer, with the pinned nightly; for changes to `unsafe` or FFI code ([unsafe-and-ffi](../rust/unsafe-and-ffi.md#9-test-unsafe-code-harder)) |
+| `cargo xtask sanitize` | All Rust tests under AddressSanitizer, with the pinned nightly, then all Swift tests under AddressSanitizer and under ThreadSanitizer; for changes to `unsafe` or FFI code, Swift concurrency or the renderer ([unsafe-and-ffi](../rust/unsafe-and-ffi.md#9-test-unsafe-code-harder), [Swift tooling](../swift/tooling.md#sanitizers)) |
 | `cargo xtask fuzz [--seconds N]` | Every [fuzz target](../rust/testing.md#fuzzing) for N seconds each (default 60); for changes to code that parses outside bytes |
-| `cargo xtask check` | Everything in the [definition of done](definition-of-done.md): formatting, generated code freshness, lints, `cargo deny`, tests, and a full build. CI runs exactly this. |
+| `cargo xtask check` | Everything in the [definition of done](definition-of-done.md): formatting, generated code freshness, lints, `cargo deny`, tests, and a full build. CI, once there is one, runs exactly this. |
 | `cargo xtask clean` | Removes all build output (`.tools/` is kept) |
 
 `cargo xtask <task> --help` describes each one.
@@ -118,7 +118,7 @@ held to the same standards as the rest of the Rust code.
 ### 2. Every output goes under `target/`
 Cargo's output (including libghostty's Zig build, inside Cargo's `OUT_DIR`), SwiftPM's
 scratch directory (`target/swift`), the shader library (`target/shaders`), app bundles
-(`target/bundle`), sanitizer builds (`target/asan`), fuzzing builds, corpora and crashes
+(`target/bundle`), sanitizer builds (`target/asan`, `target/swift-address`, `target/swift-thread`), fuzzing builds, corpora and crashes
 (`target/fuzz`), codegen checks (`target/codegen`) and renderings from failed
 reference-image tests (`target/render-tests`). `cargo xtask clean` really resets
 the build. Only `setup` writes elsewhere: `.tools/`, and the sanitizer nightly, which

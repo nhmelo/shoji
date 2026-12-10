@@ -96,8 +96,8 @@ pub(crate) struct Toolchain {
 }
 
 impl Toolchain {
-    /// Checks every prerequisite of the workspace at `root`.
-    pub(crate) fn diagnose(root: &Path) -> Diagnosis {
+    /// Checks every prerequisite of the workspace.
+    pub(crate) fn diagnose() -> Diagnosis {
         let mut checks = vec![check_host()];
         let (xcode, developer_dir) = check_xcode();
         checks.push(xcode);
@@ -105,7 +105,7 @@ impl Toolchain {
             checks.push(check_swift_format(dir));
             checks.push(check_metal(dir));
         }
-        let tools_dir = tools_dir(root);
+        let tools_dir = tools_dir();
         checks.extend(
             CargoTool::ALL
                 .iter()
@@ -129,8 +129,8 @@ impl Toolchain {
     /// # Errors
     ///
     /// Returns [`Error::Prerequisites`] if any check fails.
-    pub(crate) fn resolve(root: &Path) -> Result<Self, Error> {
-        let diagnosis = Self::diagnose(root);
+    pub(crate) fn resolve() -> Result<Self, Error> {
+        let diagnosis = Self::diagnose();
         if !diagnosis.is_healthy() {
             output::diagnosis(&diagnosis);
             return Err(Error::Prerequisites);
@@ -146,7 +146,7 @@ impl Toolchain {
         Ok(Self {
             developer_dir,
             sdk_path,
-            tools_dir: tools_dir(root),
+            tools_dir: tools_dir(),
         })
     }
 
@@ -192,7 +192,7 @@ impl Toolchain {
 ///
 /// Returns an error if any installation fails.
 pub(crate) fn install_pinned_tools(root: &Path) -> Result<(), Error> {
-    let tools_dir = tools_dir(root);
+    let tools_dir = tools_dir();
     install_cargo_tools(root, &tools_dir)?;
     for vendored in Vendored::ALL {
         if vendored.installed(&tools_dir) != Installed::Pinned {
@@ -218,7 +218,7 @@ fn install_cargo_tools(root: &Path, tools_dir: &Path) -> Result<(), Error> {
             continue;
         }
         output::step(&format!("Installing {} {}", tool.package(), tool.version()));
-        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+        let cargo = cargo_path();
         // `.tools/bin` goes on the child's PATH only to stop `cargo install` advising the
         // user to add it: xtask always runs these tools by path.
         let path = std::env::var_os("PATH").unwrap_or_default();
@@ -473,8 +473,15 @@ fn parse_tool_version(report: &str, binary: &str) -> Option<String> {
     words.next().map(str::to_owned)
 }
 
-fn tools_dir(root: &Path) -> PathBuf {
-    root.join(".tools")
+/// The directory holding everything `setup` installs: `SHOJI_TOOLS_DIR`, which
+/// `.cargo/config.toml` sets for every build, `shoji-vt-sys`'s build script included.
+pub(crate) fn tools_dir() -> PathBuf {
+    PathBuf::from(env!("SHOJI_TOOLS_DIR"))
+}
+
+/// The `cargo` that is running this task, so nested builds use the pinned toolchain.
+pub(crate) fn cargo_path() -> std::ffi::OsString {
+    std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into())
 }
 
 fn tools_bin(tools_dir: &Path) -> PathBuf {

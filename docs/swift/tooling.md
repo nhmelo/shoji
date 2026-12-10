@@ -49,8 +49,9 @@ setting lists: `engineSettings` (the upcoming features `NonisolatedNonsendingByD
 
 ## Sanitizers
 
-Keep a test scheme or test plan with **Address Sanitizer** and one with **Thread Sanitizer**.
-Run them for changes touching C interop, concurrency or the renderer.
+`cargo xtask sanitize` runs every Swift test under **Address Sanitizer**, then again under
+**Thread Sanitizer**, each in its own build (`target/swift-address`, `target/swift-thread`).
+Run it for changes touching C interop, concurrency or the renderer.
 
 ## Silencing a warning
 

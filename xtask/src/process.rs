@@ -101,7 +101,7 @@ impl Invocation {
             .spawn()
             .map_err(|source| self.spawn_error(source))?;
         let finished = wait_until(&mut child, Instant::now() + limit)
-            .map_err(|source| self.spawn_error(source))?;
+            .map_err(|source| self.supervise_error("wait for", source))?;
         let Some(status) = finished else {
             self.stop(&mut child)?;
             return Err(Error::TimedOut {
@@ -126,13 +126,17 @@ impl Invocation {
         if let Err(errno) = rustix::process::kill_process(pid, Signal::INT)
             && errno != rustix::io::Errno::SRCH
         {
-            return Err(self.spawn_error(errno.into()));
+            return Err(self.supervise_error("stop", errno.into()));
         }
         let exited = wait_until(child, Instant::now() + INTERRUPT_GRACE)
-            .map_err(|source| self.spawn_error(source))?;
+            .map_err(|source| self.supervise_error("stop", source))?;
         if exited.is_none() {
-            child.kill().map_err(|source| self.spawn_error(source))?;
-            child.wait().map_err(|source| self.spawn_error(source))?;
+            child
+                .kill()
+                .map_err(|source| self.supervise_error("stop", source))?;
+            child
+                .wait()
+                .map_err(|source| self.supervise_error("stop", source))?;
         }
         Ok(())
     }
@@ -144,7 +148,8 @@ impl Invocation {
     ///
     /// # Errors
     ///
-    /// As [`run`](Self::run), plus [`Error::Spawn`] if writing the input fails.
+    /// As [`run`](Self::run), plus [`Error::Supervise`] if waiting for the program or
+    /// writing its input fails while it succeeds.
     pub(crate) fn exchange(mut self, input: &[u8]) -> Result<Vec<u8>, Error> {
         let mut child = self
             .command
@@ -160,17 +165,17 @@ impl Invocation {
         let writer = std::thread::spawn(move || stdin.write_all(&input));
         let result = child
             .wait_with_output()
-            .map_err(|source| self.spawn_error(source))?;
-        writer
-            .join()
-            .expect("the stdin writer doesn't panic")
-            .map_err(|source| self.spawn_error(source))?;
+            .map_err(|source| self.supervise_error("wait for", source))?;
+        let written = writer.join().expect("the stdin writer doesn't panic");
+        // A program that fails without reading its input breaks the pipe; its failure
+        // is the news, not the broken pipe.
         if !result.status.success() {
             return Err(Error::CommandFailed {
                 command: self.display,
                 status: result.status,
             });
         }
+        written.map_err(|source| self.supervise_error("write input to", source))?;
         Ok(result.stdout)
     }
 
@@ -205,9 +210,21 @@ impl Invocation {
 
     fn spawn_error(&self, source: std::io::Error) -> Error {
         Error::Spawn {
-            program: self.command.get_program().to_string_lossy().into_owned(),
+            program: self.program(),
             source,
         }
+    }
+
+    fn supervise_error(&self, action: &'static str, source: std::io::Error) -> Error {
+        Error::Supervise {
+            program: self.program(),
+            action,
+            source,
+        }
+    }
+
+    fn program(&self) -> String {
+        self.command.get_program().to_string_lossy().into_owned()
     }
 }
 
@@ -313,6 +330,17 @@ mod tests {
             .run_within(Duration::from_secs(10))
             .unwrap_err();
         assert!(matches!(error, Error::CommandFailed { .. }));
+    }
+
+    #[test]
+    fn exchange_reports_a_program_that_fails_without_reading_its_input_as_failed() {
+        // Far more than a pipe holds, so writing it breaks the pipe once the program exits.
+        let input = vec![b'x'; 1 << 20];
+        let error = Invocation::new("/bin/sh")
+            .args(["-c", "exit 3"])
+            .exchange(&input)
+            .unwrap_err();
+        assert!(matches!(error, Error::CommandFailed { .. }), "{error:?}");
     }
 
     #[test]

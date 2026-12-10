@@ -13,7 +13,7 @@ use prost_types::FileDescriptorSet;
 use prost_types::compiler::{CodeGeneratorRequest, CodeGeneratorResponse, Version};
 
 use crate::process::Invocation;
-use crate::toolchain::{CargoTool, Toolchain};
+use crate::toolchain::{self, CargoTool, Toolchain};
 use crate::vendored::Vendored;
 use crate::{Error, Profile, create_dir_all, output, remove_dir_if_present, swift_package_args};
 
@@ -79,7 +79,7 @@ pub(crate) fn regenerate(toolchain: &Toolchain, root: &Path) -> Result<(), Error
 fn regenerate_protocol_fixtures(root: &Path) -> Result<(), Error> {
     const FIXTURES: &str = "crates/shoji-protocol/fixtures";
     output::step(&format!("Generating {FIXTURES}"));
-    Invocation::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+    Invocation::new(toolchain::cargo_path())
         .args([
             "test",
             "--locked",
@@ -260,10 +260,8 @@ fn compile_protocol_schema(root: &Path, out: &Path) -> Result<FileDescriptorSet,
 /// Formats `file` with the pinned rustfmt and the workspace's `rustfmt.toml`, exactly as
 /// `cargo fmt` would.
 fn rustfmt(root: &Path, file: &Path) -> Result<(), Error> {
-    let rustfmt = std::env::var_os("CARGO").map_or_else(
-        || PathBuf::from("rustfmt"),
-        |cargo| PathBuf::from(cargo).with_file_name("rustfmt"),
-    );
+    // rustup puts each toolchain's rustfmt beside its cargo.
+    let rustfmt = PathBuf::from(toolchain::cargo_path()).with_file_name("rustfmt");
     Invocation::new(rustfmt)
         .args(["--edition", "2024", "--config-path"])
         .arg(root.join("rustfmt.toml"))

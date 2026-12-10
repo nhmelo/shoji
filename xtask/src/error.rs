@@ -24,6 +24,19 @@ pub enum Error {
         source: io::Error,
     },
 
+    /// An external program started, but looking after it failed: waiting for it,
+    /// stopping it, or writing its input.
+    #[error("could not {action} `{program}`")]
+    Supervise {
+        /// The program being looked after.
+        program: String,
+        /// What failed, as a verb phrase: "wait for", "stop" or "write input to".
+        action: &'static str,
+        /// Why it failed.
+        #[source]
+        source: io::Error,
+    },
+
     /// An external program ran and reported failure. Its own output says why.
     #[error("`{command}` failed ({status})")]
     CommandFailed {

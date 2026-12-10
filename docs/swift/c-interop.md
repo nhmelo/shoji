@@ -61,8 +61,8 @@ actor or thread. Marking a wrapper `Sendable` requires a cited guarantee (see
 [concurrency.md](concurrency.md#1-swift-6-mode-complete-checking-no-shortcuts)).
 
 ### 7. Test with sanitizers
-Enable **Address Sanitizer** and **Thread Sanitizer** in a test scheme and run the
-interop tests under them regularly.
+Run the tests under **Address Sanitizer** and **Thread Sanitizer** with `cargo xtask sanitize`
+([tooling](tooling.md#sanitizers)) for every interop change.
 
 ## Red flags
 
