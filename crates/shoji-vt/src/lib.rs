@@ -6,8 +6,8 @@
 //!
 //! Every type here is sound: no sequence of calls through this API, with any input, can
 //! cause undefined behavior. The `unsafe` code that makes that true lives in private
-//! modules (the terminal, its screen reader, its key encoder, and libghostty object
-//! ownership), with a safety argument on every block.
+//! modules (the terminal, its screen reader, its history reader and row numbers, its key
+//! encoder, and libghostty object ownership), with a safety argument on every block.
 
 mod ffi;
 mod grid;

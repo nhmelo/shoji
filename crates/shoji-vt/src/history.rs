@@ -284,7 +284,9 @@ impl HistoryReader {
     }
 
     /// Copies the rows `rows` of `terminal`, numbered as `history` says, leaving out
-    /// rows it doesn't have. `rows` must be the terminal's height.
+    /// rows it doesn't have. `height` is the terminal's height, and `history` must be its
+    /// history, or the wrong rows are read. Scrolls the viewport to read and always leaves
+    /// it at the bottom of the screen, where the rest of the crate expects it.
     ///
     /// # Errors
     ///
@@ -292,8 +294,7 @@ impl HistoryReader {
     ///
     /// # Safety
     ///
-    /// `terminal` must be a live handle that nothing else uses during the call, whose
-    /// viewport shows the bottom of the screen and whose history is `history`.
+    /// `terminal` must be a live handle that nothing else uses during the call.
     pub(crate) unsafe fn read(
         &mut self,
         terminal: sys::GhosttyTerminal,
@@ -326,22 +327,49 @@ impl HistoryReader {
             // SAFETY: the caller guarantees `terminal`, and this reader reads no other.
             let result = unsafe { self.reader.update(terminal, &mut self.viewport) };
             // SAFETY: as above.
-            unsafe {
-                scroll_viewport(
-                    terminal,
-                    sys::GhosttyTerminalScrollViewportTag::GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM,
-                    0,
-                );
-            };
+            unsafe { return_to_bottom(terminal) };
             result?;
             let skip = usize::try_from(y - top).expect("within the viewport");
             let take = usize::try_from(end - row).unwrap_or(usize::MAX);
             let before = read.rows.len();
             read.rows
                 .extend(self.viewport.rows().iter().skip(skip).take(take).cloned());
-            row += u64::try_from(read.rows.len() - before).expect("a row count fits in a u64");
+            let added = read.rows.len() - before;
+            assert_ne!(added, 0, "a viewport scrolled to row {top} shows row {row}");
+            row += u64::try_from(added).expect("a row count fits in a u64");
         }
         Ok(read)
+    }
+}
+
+/// Scrolls `terminal`'s viewport back to the bottom of the screen, leaving nothing of
+/// the read behind.
+///
+/// libghostty keeps the viewport's place in its scrollback as a tracked pin, and
+/// scrolling to the bottom doesn't move it. A pin in a blank row stops a resize that
+/// takes rows away from trimming that row, so a pin left there by a read would make the
+/// resize push rows into the scrollback instead. The pin starts on the oldest row;
+/// scrolling to row 0 doesn't move it, so it's moved to row 1 instead. A resize only
+/// ever trims rows of the screen, and row 1 is above the screen whenever a read moved
+/// the pin, which takes two rows of scrollback (with less, every scroll is to the top or
+/// the bottom, which leave the pin alone).
+///
+/// # Safety
+///
+/// `terminal` must be a live handle that nothing else uses during the call.
+unsafe fn return_to_bottom(terminal: sys::GhosttyTerminal) {
+    for (tag, row) in [
+        (
+            sys::GhosttyTerminalScrollViewportTag::GHOSTTY_TERMINAL_SCROLL_VIEWPORT_ROW,
+            1,
+        ),
+        (
+            sys::GhosttyTerminalScrollViewportTag::GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM,
+            0,
+        ),
+    ] {
+        // SAFETY: the caller guarantees `terminal`.
+        unsafe { scroll_viewport(terminal, tag, row) };
     }
 }
 

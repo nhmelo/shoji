@@ -8,6 +8,7 @@
 
 use libfuzzer_sys::fuzz_target;
 use shoji_vt::{GridSize, Key, KeyAction, KeyEvent, Modifiers, ScrollbackLimit, Terminal};
+use std::ops::Range;
 
 /// Keys whose encoding depends on terminal modes, plus a plain letter.
 const KEYS: [&str; 8] = [
@@ -31,7 +32,7 @@ fuzz_target!(|script: &[u8]| {
     };
     let mut keys = Vec::new();
     while let Some(step) = script.byte() {
-        match step % 8 {
+        match step % 9 {
             0..=3 => {
                 let len = script.byte().map_or(0, usize::from);
                 terminal.feed(script.take(len));
@@ -54,6 +55,12 @@ fuzz_target!(|script: &[u8]| {
                 let _ = terminal.take_title_change();
                 let mut pasted = Vec::new();
                 terminal.encode_paste(&String::from_utf8_lossy(script.take(4)), &mut pasted);
+            }
+            7 => {
+                let (Some(start), Some(len)) = (script.byte(), script.byte()) else {
+                    break;
+                };
+                check_read_rows(&mut terminal, start, len);
             }
             _ => {
                 let (Some(key), Some(modifiers)) = (script.byte(), script.byte()) else {
@@ -100,6 +107,40 @@ fn check_screen(terminal: &mut Terminal) {
             .changed_rows()
             .windows(2)
             .all(|pair| pair[0] < pair[1])
+    );
+}
+
+/// Reads a range of rows, as a client's `FetchRows` asks, and checks the rows that come
+/// back are within the history and the range, and as wide as the terminal. `start` is an
+/// offset from just before the oldest row, and `len` a length; their high bits make the
+/// range extend past the screen or come out inverted.
+fn check_read_rows(terminal: &mut Terminal, start: u8, len: u8) {
+    let history = terminal.history();
+    assert_ne!(history.generation, 0);
+    assert!(history.oldest_row <= history.top_row);
+    let first = (history.oldest_row + u64::from(start & 0x7f)).saturating_sub(2);
+    let rows: Range<u64> = match (start & 0x80 != 0, len & 0x80 != 0) {
+        (false, false) => first..first + u64::from(len),
+        (true, _) => first..u64::MAX,
+        (false, true) => first..first.saturating_sub(u64::from(len & 0x7f)),
+    };
+    let screen_end = history.top_row + u64::from(terminal.size().rows());
+    let Ok(read) = terminal.read_rows(rows.clone()) else {
+        return;
+    };
+    if read.rows.is_empty() {
+        return;
+    }
+    assert!(read.first_row >= rows.start.max(history.oldest_row));
+    let end = read.first_row + u64::try_from(read.rows.len()).expect("a row count fits in a u64");
+    assert!(end <= rows.end.min(screen_end));
+    for row in &read.rows {
+        assert_eq!(row.cells().len(), usize::from(terminal.size().cols()));
+    }
+    assert_eq!(
+        terminal.history(),
+        history,
+        "reading doesn't change the history"
     );
 }
 

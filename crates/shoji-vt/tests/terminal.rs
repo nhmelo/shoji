@@ -53,6 +53,16 @@ fn title_change_is_reported_once() {
 }
 
 #[test]
+fn a_full_reset_reports_the_cleared_title() {
+    let mut terminal = terminal(24, 80);
+    terminal.feed(b"\x1b]2;vim\x07");
+    terminal.take_title_change();
+
+    terminal.feed(b"\x1bc");
+    assert_eq!(terminal.take_title_change().as_deref(), Some(""));
+}
+
+#[test]
 fn title_split_across_feeds_is_assembled() {
     let mut terminal = terminal(24, 80);
     terminal.feed(b"\x1b]0;hel");

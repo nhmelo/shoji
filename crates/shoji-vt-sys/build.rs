@@ -8,6 +8,7 @@
 
 use std::env;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -45,7 +46,15 @@ fn build_and_link() -> Result<(), String> {
     let prefix = out_dir.join("libghostty");
     // libghostty's packaging guide requires an empty global cache for offline builds.
     let global_cache = out_dir.join("zig-global-cache");
-    let _ = fs::remove_dir_all(&global_cache);
+    match fs::remove_dir_all(&global_cache) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => {
+            return Err(format!(
+                "couldn't empty {}: {error}",
+                global_cache.display()
+            ));
+        }
+        _ => {}
+    }
 
     let status = Command::new(&zig)
         .current_dir(&source)

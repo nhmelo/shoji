@@ -230,3 +230,30 @@ fn more_output_at_once_than_the_scrollback_holds_starts_a_new_generation() {
     let History { top_row, .. } = after;
     assert_eq!(texts(&mut terminal, top_row - 1..top_row).1, ["line 19997"]);
 }
+
+#[test]
+fn reading_the_scrollback_leaves_no_trace_on_later_resizes() {
+    let size = |rows, cols| GridSize::new(rows, cols).expect("nonzero");
+    let run = |read: bool| {
+        let mut terminal =
+            Terminal::new(size(1, 1), ScrollbackLimit::lines(100)).expect("fits in memory");
+        terminal.feed(b"\n\n\n  ");
+        if read {
+            terminal.read_rows(0..u64::MAX).expect("fits in memory");
+        }
+        // Left and right margins, which the cursor is outside of, so indexing moves it
+        // down without scrolling.
+        terminal.feed(b"\x1b[?69h");
+        terminal.resize(size(6, 3)).expect("fits in memory");
+        terminal.feed(b"\x1b[2;4s\x1bD\x1b[J");
+        // Shrinking drops the blank rows below the cursor rather than scrolling.
+        terminal.resize(size(2, 1)).expect("fits in memory");
+        let cursor = terminal
+            .update_screen()
+            .expect("fits in memory")
+            .cursor()
+            .position;
+        (cursor, terminal.history().top_row)
+    };
+    assert_eq!(run(true), run(false));
+}

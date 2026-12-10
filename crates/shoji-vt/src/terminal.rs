@@ -52,7 +52,11 @@ pub struct Terminal {
 // part of libghostty-vt). render.h documents updating from a terminal that another
 // thread writes to under a lock, so a handle may be used from any thread as long as two
 // threads never use it at once. `Terminal` is not `Sync`, so only its one owner can
-// call into it. `Effects` holds only `Send` data.
+// call into it. Two terminals on two threads share only libghostty's globals: the Kitty
+// image generation counter (`kitty/graphics_storage.zig`), documented as thread-safe
+// for separate terminals on separate threads, and the `ghostty_sys_set` settings
+// (`terminal/c/sys.zig`), which only that function writes and shoji never calls.
+// `Effects` holds only `Send` data.
 unsafe impl Send for Terminal {}
 
 impl Terminal {
@@ -69,6 +73,10 @@ impl Terminal {
     ///
     /// Only if libghostty breaks its documented contract.
     pub fn new(size: GridSize, scrollback: ScrollbackLimit) -> Result<Self, VtError> {
+        // Made first: once the terminal exists, only a whole `Self` frees it.
+        let reader = ScreenReader::new()?;
+        let history_reader = HistoryReader::new()?;
+        let keys = KeyEncoder::new()?;
         let mut raw: sys::GhosttyTerminal = ptr::null_mut();
         // SAFETY: `raw` is a valid place for the new handle. A null allocator selects
         // libghostty's default allocator. Both dimensions are nonzero.
@@ -83,11 +91,11 @@ impl Terminal {
             raw,
             effects,
             size,
-            reader: ScreenReader::new()?,
+            reader,
             screen: Screen::default(),
             row_numbers: RowNumbers::new(),
-            history_reader: HistoryReader::new()?,
-            keys: KeyEncoder::new()?,
+            history_reader,
+            keys,
         };
         terminal.configure(scrollback)?;
         terminal.measure_rows();
@@ -103,12 +111,15 @@ impl Terminal {
         // dirty: `Terminal.print`'s zero-width branch skips the `cursorMarkDirty` its
         // clustering branch makes. So when clustering may be off at any point in a feed
         // that could carry such a codepoint (never ASCII), the next update reads every
-        // row. Clustering can only be off during a feed if it is off before or after it,
-        // or the feed itself mentions mode 2027: nothing else turns it off, and a reset
-        // turns it back on (see `configure`).
+        // row. If clustering is on before and after a feed but off somewhere in it, the
+        // feed turned it back on, and every sequence that can (setting the mode, a soft
+        // or full reset) starts with ESC or the C1 CSI byte. Looking for the mode's number
+        // instead isn't enough: the parser skips some bytes inside parameters, so
+        // "2027" can be spelled with others in between.
         let non_ascii = !bytes.is_ascii();
         let mut clustering_may_be_off = non_ascii
-            && (!self.grapheme_clustering() || bytes.windows(4).any(|window| window == b"2027"));
+            && (!self.grapheme_clustering()
+                || bytes.iter().any(|&byte| matches!(byte, 0x1b | 0x9b)));
         // SAFETY: `raw` is a live handle (see the field). `bytes` is valid for reads for
         // the whole call, and libghostty doesn't keep the pointer. The callbacks it may
         // invoke only touch `effects`, which no Rust reference points to during the call.
@@ -183,7 +194,7 @@ impl Terminal {
     /// Brings the terminal's [`Screen`] up to date and returns it.
     ///
     /// [`Screen::changed_rows`] lists the rows that changed since the previous call; the
-    /// first call, and the first after a resize, lists every row.
+    /// first call, and the first after the number of columns changes, lists every row.
     ///
     /// # Errors
     ///
@@ -217,8 +228,7 @@ impl Terminal {
     /// Returns [`VtError::OutOfMemory`] if libghostty can't allocate while reading.
     pub fn read_rows(&mut self, rows: Range<u64>) -> Result<Rows, VtError> {
         let history = self.history();
-        // SAFETY: `raw` is a live handle, `&mut self` means nothing else uses it, the
-        // daemon never scrolls its viewport, and `history` is its history.
+        // SAFETY: `raw` is a live handle, and `&mut self` means nothing else uses it.
         let read = unsafe {
             self.history_reader
                 .read(self.raw.as_ptr(), history, self.size.rows(), rows)
@@ -495,21 +505,30 @@ impl Terminal {
             mode: GRAPHEME_CLUSTER_MODE,
             value: true,
         };
+        // Typed first, so the compiler checks each callback's signature.
         let write_pty: sys::GhosttyTerminalWritePtyFn = Some(on_write_pty);
         let title_changed: sys::GhosttyTerminalTitleChangedFn = Some(on_title_changed);
+        let reset: sys::GhosttyTerminalResetFn = Some(on_reset);
 
         // Each value has the input type its option documents: pointer-typed options
         // (userdata, callbacks) take the pointer itself, all others a pointer to the
         // value, which libghostty copies before returning.
-        let settings: [(Opt, *const c_void); 6] = [
+        let settings: [(Opt, *const c_void); 7] = [
             (
                 Opt::GHOSTTY_TERMINAL_OPT_USERDATA,
                 self.effects.as_ptr().cast(),
             ),
-            (Opt::GHOSTTY_TERMINAL_OPT_WRITE_PTY, callback_ptr(write_pty)),
+            (
+                Opt::GHOSTTY_TERMINAL_OPT_WRITE_PTY,
+                write_pty.map_or(ptr::null(), |callback| callback as *const c_void),
+            ),
             (
                 Opt::GHOSTTY_TERMINAL_OPT_TITLE_CHANGED,
-                callback_ptr(title_changed),
+                title_changed.map_or(ptr::null(), |callback| callback as *const c_void),
+            ),
+            (
+                Opt::GHOSTTY_TERMINAL_OPT_RESET,
+                reset.map_or(ptr::null(), |callback| callback as *const c_void),
             ),
             (
                 Opt::GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES,
@@ -639,16 +658,6 @@ impl Effects {
     }
 }
 
-/// Converts a callback to the form `ghostty_terminal_set` takes it in.
-fn callback_ptr<F: Copy>(callback: Option<F>) -> *const c_void {
-    const {
-        assert!(size_of::<Option<F>>() == size_of::<*const c_void>());
-    };
-    // SAFETY: `F` is an `extern "C"` function pointer type, and `Option` of one has the
-    // size and representation of a nullable pointer (asserted above).
-    unsafe { std::mem::transmute_copy(&callback) }
-}
-
 /// Recovers the `Effects` libghostty passes back as a callback's userdata.
 ///
 /// # Safety
@@ -679,6 +688,13 @@ unsafe extern "C" fn on_write_pty(
 }
 
 unsafe extern "C" fn on_title_changed(_terminal: sys::GhosttyTerminal, userdata: *mut c_void) {
+    // SAFETY: as in `on_write_pty`.
+    let effects = unsafe { effects_from(userdata) };
+    effects.record(|effects| effects.title_changed = true);
+}
+
+/// A full reset (RIS) clears the title without calling `on_title_changed`.
+unsafe extern "C" fn on_reset(_terminal: sys::GhosttyTerminal, userdata: *mut c_void) {
     // SAFETY: as in `on_write_pty`.
     let effects = unsafe { effects_from(userdata) };
     effects.record(|effects| effects.title_changed = true);

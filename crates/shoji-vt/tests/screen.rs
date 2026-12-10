@@ -180,6 +180,20 @@ fn combining_mark_joining_while_clustering_is_briefly_off_reports_its_row() {
 }
 
 #[test]
+fn combining_mark_joining_while_clustering_is_off_under_any_spelling_reports_its_row() {
+    // The parser skips DEL inside a sequence's parameters, so this turns clustering off
+    // and on again without the feed ever spelling "2027".
+    let mut terminal = terminal(1, 5);
+    terminal.feed(b"a");
+    terminal.update_screen().unwrap();
+
+    terminal.feed("\x1b[?202\x7f7l\u{301}\x1b[?202\x7f7h".as_bytes());
+    let screen = terminal.update_screen().unwrap();
+    assert_eq!(screen.changed_rows(), [0]);
+    assert_eq!(screen.rows()[0].text(), "a\u{301}");
+}
+
+#[test]
 fn writing_over_a_wrapped_wide_character_reports_the_row_it_wrapped_from() {
     // `本` doesn't fit in row 0's last column, so it wraps and leaves a spacer head there.
     let mut terminal = terminal(2, 5);

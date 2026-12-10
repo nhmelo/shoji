@@ -70,6 +70,9 @@ const FRAGMENTS: &[&str] = &[
     "\x1b[?69l",
     "\x1b[?2027l",
     "\x1b[?2027h",
+    // The parser skips DEL inside parameters, so this is mode 2027 too.
+    "\x1b[?202\x7f7l",
+    "\x1b[?202\x7f7h",
 ];
 
 fn bytes() -> impl Strategy<Value = Vec<u8>> {
