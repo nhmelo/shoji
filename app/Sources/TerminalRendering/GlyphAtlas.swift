@@ -7,7 +7,8 @@ import Metal
 /// through ``encodeUploads(into:)``, which the same frame encodes before drawing, so new
 /// glyphs never race with frames the GPU is still drawing. Each texture starts small and
 /// doubles when full, up to a limit; past that, the atlas reports ``isFull`` and the owner
-/// replaces it with a fresh one before building its next frame.
+/// replaces it with a fresh one before building its next frame. A glyph too large for even
+/// an empty texture of the largest size is never drawn, and doesn't make the atlas full.
 final class GlyphAtlas {
     /// The font every glyph here is drawn with.
     let font: TerminalFont
@@ -15,6 +16,7 @@ final class GlyphAtlas {
     private var coverage: AtlasTexture
     private var color: AtlasTexture
     private var glyphs: [GlyphKey: AtlasGlyph] = [:]
+    private let maximumSize: Int
 
     /// Whether a glyph didn't fit even at the largest texture size, and so wasn't drawn.
     private(set) var isFull = false
@@ -27,6 +29,7 @@ final class GlyphAtlas {
     ///   - maximumSize: The largest width and height each texture may grow to.
     init(font: TerminalFont, device: any MTLDevice, maximumSize: Int = 8192) {
         self.font = font
+        self.maximumSize = maximumSize
         coverage = AtlasTexture(
             kind: .coverage, size: 512, maximumSize: maximumSize, device: device)
         color = AtlasTexture(kind: .color, size: 256, maximumSize: maximumSize, device: device)
@@ -42,14 +45,16 @@ final class GlyphAtlas {
     /// it on first use.
     ///
     /// - Returns: The glyph, or `nil` when there's nothing to draw: the glyph has no ink,
-    ///   or the atlas is full.
+    ///   is too large for any texture, or the atlas is full.
     func glyph(for character: Character, style: CellStyle, isWide: Bool) -> AtlasGlyph? {
         let key = GlyphKey(character: character, style: style, isWide: isWide)
         if let glyph = glyphs[key] {
             return glyph.isEmpty ? nil : glyph
         }
         let bitmap = font.rasterize(character, style: style, isWide: isWide)
-        guard bitmap.width > 0 else {
+        // A fresh atlas wouldn't fit one too large either, so it's drawn as nothing rather
+        // than replacing the atlas over and over.
+        guard bitmap.width > 0, bitmap.width <= maximumSize, bitmap.height <= maximumSize else {
             glyphs[key] = .empty
             return nil
         }

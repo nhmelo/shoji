@@ -19,8 +19,9 @@ A module is created in the change that gives it real code, never as an empty pla
 | `WorkspaceUI` | exists | AppKit windows, splits, pane views, input, menus; SwiftUI settings | All of the above, AppKit, SwiftUI |
 | `ShojiApp` (executable) | exists | App lifecycle, wiring dependencies together | All of the above, AppKit, Metal |
 
-**Dependency direction is one-way.** Only `WorkspaceUI` and the app import AppKit.
-`WorkspaceModel` has no UI imports, so its logic is testable headlessly.
+**Dependency direction is one-way.** Only `WorkspaceUI` and the app import AppKit, apart
+from `TerminalRendering`'s `SurfaceRenderer`, which takes its display link from the view
+it draws in. `WorkspaceModel` has no UI imports, so its logic is testable headlessly.
 
 `ShojiClient` hides the connection but not the messages: requests, replies and events
 stay `Wire…` types, and `WorkspaceModel` converts them to the app's types, once. Screen
@@ -67,7 +68,8 @@ change `xtask`. An Xcode project would only be worth it if UI tests need XCUITes
 - Feature code in the app target.
 - An empty module created "for later".
 - An `.xcodeproj` in the repository.
-- AppKit imported by `WorkspaceModel` or lower modules.
+- AppKit imported by `WorkspaceModel`, `ShojiClient` or `ShojiProtocol`, or anywhere in
+  `TerminalRendering` but `SurfaceRenderer`.
 - A module named `Common`, `Utils`, `Shared` or `Core` that everything imports.
 - `public` on types only used within the package.
 - A dependency cycle between modules.

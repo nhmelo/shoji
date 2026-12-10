@@ -40,9 +40,16 @@ public final class AppController: NSObject, NSApplicationDelegate {
             do {
                 try await store.openNewSession()
             } catch {
-                NSApp.presentError(error)
+                await report(error)
             }
         }
+    }
+
+    /// Tells the user about `error` in a sheet on the window, leaving the rest of the app
+    /// usable.
+    private func report(_ error: any Error) async {
+        guard let window = windowController.window else { return }
+        await NSAlert(error: error).beginSheetModal(for: window)
     }
 
     /// Ends every session, then quits.
@@ -52,7 +59,7 @@ public final class AppController: NSObject, NSApplicationDelegate {
                 try await store.killAllSessions()
                 NSApp.terminate(sender)
             } catch {
-                NSApp.presentError(error)
+                await report(error)
             }
         }
     }

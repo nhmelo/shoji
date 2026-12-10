@@ -13,6 +13,14 @@ actor FakeDaemonClient: DaemonClientProtocol {
     var sessions: [WireSession] = []
     /// Every request sent, in order.
     private(set) var requests: [WireRequest.OneOf_Body] = []
+    /// The panes attached to and not detached from since.
+    private(set) var attachments: Set<UInt64> = []
+    /// A pane to end just after the next listing, as another client might.
+    private var endingAfterListing: UInt64?
+    /// The panes that were ended, which the daemon tells from panes that never were.
+    private var ended: Set<UInt64> = []
+    /// What to refuse the next input with, if anything.
+    private var inputRefusal: DaemonClientError?
     private(set) var started = false
     private var isConnected = false
     private var lastID: UInt64 = 0
@@ -33,7 +41,12 @@ actor FakeDaemonClient: DaemonClientProtocol {
         guard isConnected else { throw DaemonClientError.notConnected }
         switch body {
         case .listSessions:
-            return .sessions(.with { $0.sessions = sessions })
+            let listed = sessions
+            if let ending = endingAfterListing {
+                endingAfterListing = nil
+                end(ending)
+            }
+            return .sessions(.with { $0.sessions = listed })
         case .createSession(let create):
             lastID = max(lastID, sessions.map(\.id).max() ?? 0) + 1
             let session = WireSession.with { session in
@@ -49,25 +62,32 @@ actor FakeDaemonClient: DaemonClientProtocol {
             sessions.append(session)
             return .session(session)
         case .killSession(let kill):
-            guard let index = sessions.firstIndex(where: { $0.id == kill.sessionID }) else {
+            guard let session = sessions.first(where: { $0.id == kill.sessionID }) else {
                 throw Self.error(.sessionNotFound)
             }
-            sessions.remove(at: index)
+            for pane in session.panes { end(pane.id) }
             return .done(.init())
         case .killPane(let kill):
-            guard let (session, index) = pane(kill.paneID) else { throw Self.error(.paneNotFound) }
-            sessions[session].panes.remove(at: index)
-            if sessions[session].panes.isEmpty { sessions.remove(at: session) }
+            guard pane(kill.paneID) != nil else { throw missing(kill.paneID) }
+            end(kill.paneID)
             return .done(.init())
         case .attach(let attach):
-            guard pane(attach.paneID) != nil else { throw Self.error(.paneNotFound) }
+            guard pane(attach.paneID) != nil else { throw missing(attach.paneID) }
+            attachments.insert(attach.paneID)
             return .done(.init())
-        case .detach, .sendInput, .screenShown:
+        case .detach(let detach):
+            attachments.remove(detach.paneID)
+            return .done(.init())
+        case .sendInput:
+            if let refusal = inputRefusal {
+                inputRefusal = nil
+                throw refusal
+            }
+            return .done(.init())
+        case .screenShown:
             return .done(.init())
         case .fetchRows(let fetch):
-            guard let (session, index) = pane(fetch.paneID) else {
-                throw Self.error(.paneNotFound)
-            }
+            guard let (session, index) = pane(fetch.paneID) else { throw missing(fetch.paneID) }
             guard fetch.historyGeneration == history.generation else {
                 throw Self.error(.historyChanged)
             }
@@ -81,9 +101,7 @@ actor FakeDaemonClient: DaemonClientProtocol {
                     $0.rows = (first..<max(first, end)).map { row("h\($0)", columns: columns) }
                 })
         case .resizePane(let resize):
-            guard let (session, index) = pane(resize.paneID) else {
-                throw Self.error(.paneNotFound)
-            }
+            guard let (session, index) = pane(resize.paneID) else { throw missing(resize.paneID) }
             sessions[session].panes[index].size = resize.size
             return .done(.init())
         default:
@@ -127,9 +145,19 @@ actor FakeDaemonClient: DaemonClientProtocol {
         }
     }
 
+    /// Refuses the next input with `error`.
+    func refuseNextInput(with error: DaemonClientError) {
+        inputRefusal = error
+    }
+
+    /// Ends `pane` just after the next listing, so the listing still has it.
+    func endAfterListing(_ pane: UInt64) {
+        endingAfterListing = pane
+    }
+
     /// Ends every session, as another client might while this one isn't looking.
     func removeAllSessions() {
-        sessions.removeAll()
+        for pane in sessions.flatMap(\.panes) { end(pane.id) }
     }
 
     /// Connects, as the real client does on reaching a daemon.
@@ -184,6 +212,19 @@ actor FakeDaemonClient: DaemonClientProtocol {
     /// The resize requests, in order.
     var resizes: [WireResizePane] {
         requests.compactMap { if case .resizePane(let resize) = $0 { resize } else { nil } }
+    }
+
+    /// Removes `pane`, with its session if it was the last pane there.
+    private func end(_ pane: UInt64) {
+        guard let (session, index) = self.pane(pane) else { return }
+        ended.insert(pane)
+        sessions[session].panes.remove(at: index)
+        if sessions[session].panes.isEmpty { sessions.remove(at: session) }
+    }
+
+    /// The daemon's refusal of a request for `pane`, which isn't there.
+    private func missing(_ pane: UInt64) -> DaemonClientError {
+        Self.error(ended.contains(pane) ? .paneExited : .paneNotFound)
     }
 
     private func pane(_ id: UInt64) -> (Int, Int)? {

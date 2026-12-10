@@ -33,6 +33,8 @@ public actor DaemonClient: DaemonClientProtocol {
     private let continuation: DaemonEvents.Continuation
 
     private var connection: Connection?
+    /// A connection open but not yet introduced, so ``stop()`` can close it.
+    private var introducing: Connection?
     private var replies: [UInt64: CheckedContinuation<WireReply.OneOf_Result?, any Error>] = [:]
     private var lastRequestID: UInt64 = 0
     private var running: Task<Void, Never>?
@@ -70,6 +72,7 @@ public actor DaemonClient: DaemonClientProtocol {
     /// ends. The daemon keeps running.
     public func stop() {
         running?.cancel()
+        introducing?.close()
         connection?.close()
         disconnect(because: .notConnected)
         continuation.finish()
@@ -115,6 +118,11 @@ public actor DaemonClient: DaemonClientProtocol {
         while !Task.isCancelled {
             do {
                 let (connection, reader, info) = try await connect()
+                // Stopped while the daemon answered.
+                guard !Task.isCancelled else {
+                    connection.close()
+                    return
+                }
                 failures = 0
                 self.connection = connection
                 continuation.yield(.connected(info))
@@ -161,6 +169,12 @@ public actor DaemonClient: DaemonClientProtocol {
             try Task.checkCancellation()
             switch await Connection.open(endpoint.socket) {
             case .connected(let connection):
+                guard !Task.isCancelled else {
+                    connection.close()
+                    throw CancellationError()
+                }
+                introducing = connection
+                defer { introducing = nil }
                 let (reader, info) = try await introduce(connection)
                 return (connection, reader, info)
             case .failed(let reason):
@@ -275,6 +289,7 @@ extension DaemonEvent {
         case .screenUpdate(let update): self = .screenUpdated(update)
         case .titleChanged(let change): self = .titleChanged(change)
         case .paneExited(let exit): self = .paneExited(exit)
+        case .paneClosed(let closed): self = .paneClosed(closed)
         case nil: return nil
         }
     }

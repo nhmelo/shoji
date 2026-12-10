@@ -10,6 +10,9 @@ struct FrameUniforms {
     var viewportSize: SIMD2<Float>
     /// How far the content is moved up, in pixels.
     var scrollOffset: Float
+    /// Fills the struct to the Metal one's 16 bytes, so copying a value of it as that
+    /// many bytes reads only its own memory.
+    private let padding: Float = 0
 }
 
 /// A solid rectangle: a cell background, the cursor, an underline or a strikethrough.

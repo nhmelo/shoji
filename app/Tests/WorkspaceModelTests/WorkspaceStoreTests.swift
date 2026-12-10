@@ -67,7 +67,8 @@ struct WorkspaceStoreTests {
         // Three screens above the screen, before any scrolling.
         try await eventually { await daemon.fetches == [4..<10] }
         store.scroll(by: 2)
-        #expect(rowsInView(2) == ["h8", "h9"])
+        // The fetch was sent; its rows show once they're decoded.
+        try await eventually { rowsInView(2) == ["h8", "h9"] }
         // Then three screens above the view.
         try await eventually { await daemon.fetches == [4..<10, 2..<4] }
         store.scroll(by: 8)
@@ -222,6 +223,80 @@ struct WorkspaceStoreTests {
         #expect(store.shownPane == nil && store.screen == nil)
     }
 
+    @Test func `a pane ended just before reattaching isn't shown, and the store still connects`()
+        async throws
+    {
+        try await showWork()
+        await daemon.disconnect()
+        let lost = ConnectionState.disconnected(.disconnected(reason: "the test hung up"))
+        try await eventually { store.connection == lost }
+        await daemon.endAfterListing(7)
+        await daemon.connect()
+        try await eventually { store.connection != lost }
+        #expect(
+            store.connection == .connected(DaemonInfo(buildID: "0.1.0+test", version: .current)))
+        #expect(store.shownPane == nil && store.screen == nil)
+        #expect(store.sessions.isEmpty, "listed again without the pane")
+    }
+
+    @Test func `showing panes over each other leaves only the one on show attached`() async throws {
+        await daemon.addSession(id: 2, name: "logs", pane: 8, size: size(1, 3))
+        await daemon.addSession(id: 3, name: "build", pane: 9, size: size(1, 3))
+        try await showWork()
+        for _ in 0..<20 {
+            async let logs: Void = store.show(PaneID(8))
+            async let build: Void = store.show(PaneID(9))
+            _ = try await (logs, build)
+        }
+        let shown = try #require(store.shownPane)
+        #expect(await daemon.attachments == [shown.rawValue])
+    }
+
+    @Test func `a killed pane on show is removed and the next running pane shown`() async throws {
+        await daemon.addSession(id: 2, name: "logs", pane: 8, size: size(1, 3))
+        try await showWork()
+        daemon.post(
+            .paneClosed(
+                .with {
+                    $0.paneID = 7
+                    $0.failed = false
+                }))
+        // The pane on show changes first, then the attachments.
+        try await eventually { await daemon.attachments == [8] }
+        #expect(store.shownPane == PaneID(8))
+        #expect(store.sessions.map(\.name) == ["logs"])
+    }
+
+    @Test func `a failed pane stays listed as failed and isn't opened`() async throws {
+        await daemon.addSession(id: 2, name: "logs", pane: 8, size: size(1, 3))
+        try await showWork()
+        daemon.post(
+            .paneClosed(
+                .with {
+                    $0.paneID = 7
+                    $0.failed = true
+                }))
+        try await eventually { store.shownPane == PaneID(8) }
+        #expect(store.pane(PaneID(7))?.failed == true)
+        try await store.show(nil)
+        try await store.open()
+        #expect(store.shownPane == PaneID(8), "the failed pane is passed over")
+    }
+
+    @Test func `opening twice at once opens one session`() async throws {
+        await store.start()
+        await daemon.connect()
+        try await eventually { store.connection != .connecting }
+        async let first: Void = store.open()
+        async let second: Void = store.open()
+        _ = try await (first, second)
+        #expect(await daemon.sessions.count == 1)
+    }
+
+    @Test func `an exit status this build doesn't know still says the program ended`() {
+        #expect(ExitStatus(WireExitStatus()) == .unknown)
+    }
+
     @Test func `titles and exits update the pane`() async throws {
         try await showWork()
         daemon.post(
@@ -341,6 +416,20 @@ struct WorkspaceStoreTests {
         #expect(await daemon.inputs == ["7: text ls", "7: key Enter \r", "7: paste echo hi"])
     }
 
+    @Test func `refused input is reported unless its program just ended`() async throws {
+        try await showWork()
+        await daemon.refuseNextInput(with: .daemon(DaemonError(.with { $0.code = .paneExited })))
+        store.send(.text("after the end"))
+        try await eventually { await daemon.inputs.count == 1 }
+        #expect(store.refusedInput == nil)
+        await daemon.refuseNextInput(with: .requestTooLarge(bytes: 5_000_000))
+        store.send(.paste("a large paste"))
+        try await eventually { store.refusedInput != nil }
+        #expect(store.refusedInput == .requestTooLarge(bytes: 5_000_000))
+        store.dismissRefusedInput()
+        #expect(store.refusedInput == nil)
+    }
+
     @Test func `the pane on show takes the view's size once it settles`() async throws {
         try await showWork()
         store.fit(GridSize(rows: 10, columns: 40))
@@ -367,6 +456,7 @@ struct WorkspaceStoreTests {
     @Test func `ending all sessions`() async throws {
         await daemon.addSession(id: 2, name: "logs", pane: 8, size: size(1, 3))
         try await showWork()
+        await daemon.addSession(id: 3, name: "elsewhere", pane: 9, size: size(1, 3))
         try await store.killAllSessions()
         #expect(store.sessions.isEmpty && store.shownPane == nil)
         #expect(await daemon.sessions.isEmpty)

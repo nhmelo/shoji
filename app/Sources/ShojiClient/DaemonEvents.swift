@@ -22,6 +22,9 @@ public enum DaemonEvent: Sendable, Equatable {
 
     /// An attached pane's program ended.
     case paneExited(WirePaneExited)
+
+    /// An attached pane is gone, killed or failed, and no more events come for it.
+    case paneClosed(WirePaneClosed)
 }
 
 /// The daemon a client connected to.
@@ -169,8 +172,8 @@ extension [DaemonEvent] {
                 return
             }
         case .disconnected:
-            removeAll { $0.screenUpdate != nil || $0.titleChange != nil || $0.paneExit != nil }
-        case .connected, .paneExited:
+            removeAll { $0.isAboutAPane }
+        case .connected, .paneExited, .paneClosed:
             break
         }
         append(event)
@@ -186,8 +189,11 @@ extension DaemonEvent {
         if case .titleChanged(let change) = self { change } else { nil }
     }
 
-    fileprivate var paneExit: WirePaneExited? {
-        if case .paneExited(let exit) = self { exit } else { nil }
+    fileprivate var isAboutAPane: Bool {
+        switch self {
+        case .screenUpdated, .titleChanged, .paneExited, .paneClosed: true
+        case .connected, .disconnected: false
+        }
     }
 }
 

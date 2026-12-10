@@ -77,7 +77,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
     }
 
     /// Follows the store: draws each new screen and scroll position, tells the store when
-    /// it was drawn, and keeps the title and status current.
+    /// it was drawn, keeps the title and status current, and says when input was refused.
     private func observe() {
         let store = store
         renderer.frameDrawn = { store.screenDrawn() }
@@ -102,6 +102,14 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate {
                     (store.connection, store.shownPane.flatMap(store.pane))
                 }) {
                     self?.update(connection: connection, pane: pane)
+                }
+            })
+        observing.append(
+            Task { [weak self] in
+                for await refused in Observations({ store.refusedInput }) {
+                    guard let refused, let window = self?.window else { continue }
+                    await NSAlert(error: refused).beginSheetModal(for: window)
+                    store.dismissRefusedInput()
                 }
             })
     }

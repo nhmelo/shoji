@@ -55,6 +55,9 @@ public struct Pane: Hashable, Sendable, Identifiable {
     /// started from a shell, or `nil` for none. It changes without the daemon saying so,
     /// so it's as of the last time the sessions were listed.
     public var foregroundJob: String?
+    /// Whether the pane failed: the daemon stopped it on a bug of its own, ending its
+    /// program. It stays listed so the failure can be seen.
+    public var failed: Bool
 
     init(_ wire: WirePane) {
         id = PaneID(wire.id)
@@ -62,6 +65,7 @@ public struct Pane: Hashable, Sendable, Identifiable {
         title = wire.title.isEmpty ? nil : wire.title
         exitStatus = wire.hasExitStatus ? ExitStatus(wire.exitStatus) : nil
         foregroundJob = wire.foregroundJob.isEmpty ? nil : wire.foregroundJob
+        failed = wire.failed
     }
 }
 
@@ -71,12 +75,14 @@ public enum ExitStatus: Hashable, Sendable {
     case code(Int32)
     /// A signal ended it, with this number.
     case signal(Int32)
+    /// It ended in a way this build doesn't know, which a newer daemon described.
+    case unknown
 
     init(_ wire: WireExitStatus) {
         switch wire.status {
         case .code(let code): self = .code(code)
         case .signal(let signal): self = .signal(signal)
-        case nil: preconditionFailure("the daemon sent an exit status with neither code nor signal")
+        case nil: self = .unknown
         }
     }
 }

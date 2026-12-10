@@ -73,6 +73,13 @@ struct GlyphAtlasTests {
         #expect(atlas.isFull)
     }
 
+    @Test func aGlyphLargerThanAnyTextureIsSkippedWithoutFillingTheAtlas() {
+        let atlas = makeAtlas(maximumSize: 4)
+
+        #expect(atlas.glyph(for: "W", style: [], isWide: false) == nil)
+        #expect(!atlas.isFull)
+    }
+
     @Test func aDoubleScaleFontHasCellsTwiceAsLarge() {
         let single = TerminalFont(RenderHarness.font, scale: 1)
         let double = TerminalFont(RenderHarness.font, scale: 2)
@@ -143,6 +150,8 @@ struct FrameInstancesTests {
         #expect(MemoryLayout<RectInstance>.stride == 20)
         #expect(MemoryLayout<GlyphInstance>.stride == 24)
         #expect(MemoryLayout<FrameUniforms>.stride == 16)
+        // `setVertexBytes` copies this many bytes from one value, so they must all be its.
+        #expect(MemoryLayout<FrameUniforms>.size == 16)
         #expect(MemoryLayout<GlyphInstance>.offset(of: \.atlasX) == 8)
         #expect(MemoryLayout<GlyphInstance>.offset(of: \.color) == 16)
     }

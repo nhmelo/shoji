@@ -101,11 +101,11 @@ final class FrameRenderer {
         }
     }
 
-    /// Changes the number of device pixels per point. Every glyph is drawn again at the
-    /// new scale.
     /// The font frames are drawn in, at the current scale.
     var font: TerminalFont { atlas.font }
 
+    /// Changes the number of device pixels per point. Every glyph is drawn again at the
+    /// new scale.
     func setScale(_ scale: Double) {
         guard scale != self.scale else { return }
         self.scale = scale

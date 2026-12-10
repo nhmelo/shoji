@@ -8,11 +8,15 @@ import TerminalRendering
 /// The store changes only to follow the daemon: its events, and its answers to the
 /// requests the intents below send. Views read it and call the intents; they never
 /// change it themselves. The daemon tells clients about the panes they attach to, not
-/// about sessions, so the session list is refreshed on connecting and after this
-/// store's own changes, and changes other clients make show up at the next refresh.
+/// about sessions, so the session list is fetched on connecting and before acting on
+/// all of it, and otherwise follows this store's own changes and the events of the pane
+/// on show; changes other clients make show up at the next fetch.
 ///
 /// Screen updates become snapshots off the main thread, one per update the client
 /// hands over; a store that falls behind gets fewer, merged updates, never a backlog.
+/// While the view is scrolled back, what it draws is composed on the main thread from the
+/// latest snapshot and the fetched rows (decoded off it): a copy of a few screens of
+/// cells, made when the view moves a screen's worth or the pane updates.
 /// The daemon paces the pane on show to the view: after each update it sends no more
 /// until the view says with ``screenDrawn()`` that it drew it.
 ///
@@ -35,6 +39,11 @@ public final class WorkspaceStore {
     /// What to draw of ``shownPane``: its latest screen, or the part of its scrollback the
     /// view is scrolled to. `nil` until the pane's first update arrives.
     public private(set) var screen: ScrolledScreen?
+
+    /// Why the daemon refused input it should have taken, such as a paste too large to
+    /// send, until ``dismissRefusedInput()``. Input lost because its program ended or the
+    /// daemon was away isn't reported.
+    public private(set) var refusedInput: DaemonClientError?
 
     /// The pane `id` as the daemon last described it, or `nil` if it isn't listed.
     public func pane(_ id: PaneID) -> Pane? {
@@ -63,6 +72,8 @@ public final class WorkspaceStore {
     @ObservationIgnored private var fetchFailed = false
     /// Whether an update of the pane on show was taken since the view last drew.
     @ObservationIgnored private var updateUndrawn = false
+    /// The ``open()`` under way, which later calls wait for rather than open another.
+    @ObservationIgnored private var opening: Task<Void, any Error>?
 
     /// Creates a store that mirrors the daemon `client` connects to. It does nothing
     /// until ``start()``.
@@ -90,15 +101,21 @@ public final class WorkspaceStore {
         let events = client.events
         let colors = colors
         mirroring = Task { await Self.mirror(events, into: self, colors: colors) }
-        Task { [client, inputStream] in
+        Task { [weak self, client, inputStream] in
             // One at a time, so the program gets input in the order it was typed.
             for await (pane, input) in inputStream {
-                _ = try? await client.send(
-                    .sendInput(
-                        .with {
-                            $0.paneID = pane.rawValue
-                            $0.input = input.wire
-                        }))
+                do {
+                    _ = try await client.send(
+                        .sendInput(
+                            .with {
+                                $0.paneID = pane.rawValue
+                                $0.input = input.wire
+                            }))
+                } catch let error as DaemonClientError {
+                    if !Self.isExpectedLoss(error) { self?.refusedInput = error }
+                } catch {
+                    preconditionFailure("the client threw \(error), not a DaemonClientError")
+                }
             }
         }
         await client.start()
@@ -107,21 +124,28 @@ public final class WorkspaceStore {
     // MARK: - Intents
 
     /// Shows a pane if none is shown: the first of the daemon's panes whose program
-    /// still runs, or else a new session's.
+    /// still runs, or else a new session's. A call while another is under way waits for
+    /// it instead, so only one session is ever opened.
     ///
     /// - Throws: ``DaemonClientError`` if the daemon couldn't be asked, or refused.
     public func open() async throws {
+        if let opening { return try await opening.value }
         guard shownPane == nil else { return }
-        if let running = firstRunningPane {
-            try await show(running.id)
-        } else {
-            try await openNewSession()
+        let opening = Task {
+            if let running = firstRunningPane {
+                try await show(running.id)
+            } else {
+                try await openNewSession()
+            }
         }
+        self.opening = opening
+        defer { self.opening = nil }
+        try await opening.value
     }
 
     /// The first of the daemon's panes whose program still runs, or `nil` for none.
     private var firstRunningPane: Pane? {
-        sessions.lazy.flatMap(\.panes).first { $0.exitStatus == nil }
+        sessions.lazy.flatMap(\.panes).first { $0.exitStatus == nil && !$0.failed }
     }
 
     /// Creates a session running the user's login shell, at the view's size, and shows
@@ -201,19 +225,17 @@ public final class WorkspaceStore {
         {
             // Another client ended it first.
         }
-        for session in sessions.indices {
-            sessions[session].panes.removeAll { $0.id == closing }
-        }
-        sessions.removeAll { $0.panes.isEmpty }
+        remove(closing)
         // Shown directly, so the store never shows no pane while another runs.
         try await show(firstRunningPane?.id)
     }
 
-    /// Ends every session, as "Quit and End All Sessions" does. Sessions that ended
-    /// meanwhile are skipped.
+    /// Ends every session the daemon has, as "Quit and End All Sessions" does, including
+    /// those other clients made. Sessions that ended meanwhile are skipped.
     ///
     /// - Throws: ``DaemonClientError`` if the daemon couldn't be asked.
     public func killAllSessions() async throws {
+        try await refreshSessions()
         for session in sessions.map(\.id) {
             do {
                 try await killSession(session)
@@ -245,6 +267,12 @@ public final class WorkspaceStore {
             if shownPane == pane { shownPane = nil }
             throw error
         }
+        guard shownPane == pane else {
+            // Another pane was shown meanwhile, and its `show` may have detached this one
+            // before it was attached.
+            _ = try? await client.send(.detach(.with { $0.paneID = pane.rawValue }))
+            return
+        }
         await resizeShownPaneToView()
     }
 
@@ -255,6 +283,21 @@ public final class WorkspaceStore {
         guard let shownPane else { return }
         inputs.yield((shownPane, input))
         scrollToBottom()
+    }
+
+    /// Forgets ``refusedInput``, once the user has been told.
+    public func dismissRefusedInput() {
+        refusedInput = nil
+    }
+
+    /// Whether `error` lost input in a way the user expects: the program ended, or the
+    /// daemon was away.
+    private static func isExpectedLoss(_ error: DaemonClientError) -> Bool {
+        switch error {
+        case .notConnected, .disconnected: true
+        case .daemon(let error): error.code == .paneExited || error.code == .paneNotFound
+        case .refused, .daemonNotStarted, .unreachable, .requestTooLarge: false
+        }
     }
 
     /// Tells the daemon the view drew the latest screen of the pane on show, so it sends
@@ -359,6 +402,9 @@ public final class WorkspaceStore {
                 await store.updatePane(PaneID(exit.paneID)) {
                     $0.exitStatus = ExitStatus(exit.status)
                 }
+            case .paneClosed(let closed):
+                screens[PaneID(closed.paneID)] = nil
+                await store.closed(PaneID(closed.paneID), failed: closed.failed)
             }
         }
     }
@@ -379,6 +425,20 @@ public final class WorkspaceStore {
         return true
     }
 
+    /// Follows the daemon in closing `pane`: marks it failed, as the daemon lists failed
+    /// panes, or else removes it, with its session if it was the last pane there. If it
+    /// was on show, shows the first other pane whose program still runs, or none.
+    private func closed(_ pane: PaneID, failed: Bool) async {
+        if failed {
+            updatePane(pane) { $0.failed = true }
+        } else {
+            remove(pane)
+        }
+        guard pane == shownPane else { return }
+        // Failing leaves no pane on show, as when there's none left to show.
+        try? await show(firstRunningPane?.id)
+    }
+
     /// Mirrors a newly connected daemon: lists its sessions, and attaches to the pane on
     /// show again if it's still there. Events wait meanwhile, so the pane's first update
     /// finds it shown. ``connection`` says `connected` only once that's done, so whoever
@@ -386,18 +446,30 @@ public final class WorkspaceStore {
     private func connected(to info: DaemonInfo) async {
         do {
             try await refreshSessions()
-            if let shownPane {
-                if sessions.contains(where: { $0.panes.contains { $0.id == shownPane } }) {
-                    try await attach(shownPane)
-                } else {
-                    self.shownPane = nil
-                    clearScreen()
-                }
+            if let shownPane, try await !reattach(shownPane) {
+                self.shownPane = nil
+                clearScreen()
             }
             connection = .connected(info)
             await resizeShownPaneToView()
         } catch {
             // The connection was lost again; the next `connected` tries again.
+        }
+    }
+
+    /// Attaches to `pane` again after reconnecting, and returns whether it's still there
+    /// to show.
+    private func reattach(_ pane: PaneID) async throws -> Bool {
+        guard self.pane(pane) != nil else { return false }
+        do {
+            try await attach(pane)
+            return true
+        } catch DaemonClientError.daemon(let error)
+            where error.code == .paneNotFound || error.code == .paneExited
+        {
+            // Killed just after the listing; list again without it.
+            try await refreshSessions()
+            return false
         }
     }
 
@@ -475,6 +547,14 @@ public final class WorkspaceStore {
                     $0.paced = true
                 }))
         guard case .done = result else { unexpected(result, for: "attaching to a pane") }
+    }
+
+    /// Removes `pane` from ``sessions``, with its session if it was the last pane there.
+    private func remove(_ pane: PaneID) {
+        for session in sessions.indices {
+            sessions[session].panes.removeAll { $0.id == pane }
+        }
+        sessions.removeAll { $0.panes.isEmpty }
     }
 
     /// Applies `change` to `pane` in ``sessions``, if it's listed.
