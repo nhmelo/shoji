@@ -321,7 +321,7 @@ fn debug_stats_count_every_pane_and_the_client_asking() {
     let stats: serde_json::Value = serde_json::from_str(&json).expect("JSON");
     assert_eq!(stats["panes"][0]["paneId"], "1", "{json}");
     assert_eq!(stats["panes"][0]["inputBytes"], "2", "{json}");
-    assert_eq!(stats["clients"][0]["clientName"], "shoji", "{json}");
+    assert_eq!(stats["clients"][0]["clientName"], "shoji-cli", "{json}");
     let table = home.ok(&["debug", "stats"]);
     assert!(
         table.starts_with("PANE ") && table.contains("\nCLIENT "),

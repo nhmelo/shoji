@@ -104,7 +104,7 @@ impl Connection {
         self.send(client_message::Message::Hello(ClientHello {
             version: Some(PROTOCOL_VERSION),
             build_id: BUILD_ID.to_owned(),
-            client_name: "shoji".to_owned(),
+            client_name: "shoji-cli".to_owned(),
         }))?;
         match self.receive()? {
             daemon_message::Message::Hello(hello) => match hello.refusal {

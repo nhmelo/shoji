@@ -130,12 +130,13 @@ enum Command {
     /// Print a pane's text: the screen, and optionally its scrollback.
     ///
     /// Lines come out as a user copying them would get them: wrapped lines joined,
-    /// trailing spaces removed.
+    /// trailing spaces removed. Scrollback is counted in rows, so a wrapped line counts
+    /// once for each row it fills.
     Capture {
         /// The pane's id, as shoji ls shows it.
         pane: u64,
-        /// How many lines of scrollback above the screen to include, or "all".
-        #[arg(long, value_name = "LINES", default_value = "0")]
+        /// How many rows of scrollback above the screen to include, or "all".
+        #[arg(long, value_name = "ROWS", default_value = "0")]
         scrollback: Scrollback,
     },
 
@@ -293,7 +294,7 @@ impl FromStr for Size {
     }
 }
 
-/// How much scrollback to capture: a number of lines, or `all`.
+/// How much scrollback to capture: a number of rows, or `all`.
 #[derive(Debug, Clone, Copy)]
 struct Scrollback(u32);
 
@@ -306,7 +307,7 @@ impl FromStr for Scrollback {
         }
         text.parse()
             .map(Self)
-            .map_err(|_| format!("expected a number of lines or 'all', not '{text}'"))
+            .map_err(|_| format!("expected a number of rows or 'all', not '{text}'"))
     }
 }
 
@@ -366,14 +367,19 @@ impl FromStr for KeyPress {
             *held = true;
         }
         let unshifted = us_character(code);
-        let text = match unshifted {
-            Some(character) if modifiers == Modifiers::default() => character.to_string(),
-            Some(character) if modifiers == shift_only() => character.to_uppercase().to_string(),
-            _ => String::new(),
+        let (text, consumed_modifiers) = match unshifted {
+            Some(character) if modifiers == Modifiers::default() => {
+                (character.to_string(), Modifiers::default())
+            }
+            Some(character) if modifiers == shift_only() => {
+                (us_shifted(character).to_string(), shift_only())
+            }
+            _ => (String::new(), Modifiers::default()),
         };
         Ok(Self(KeyEvent {
             code: code.to_owned(),
             modifiers: Some(modifiers),
+            consumed_modifiers: Some(consumed_modifiers),
             text,
             unshifted: unshifted.map_or_else(String::new, String::from),
             ..KeyEvent::default()
@@ -385,6 +391,15 @@ fn shift_only() -> Modifiers {
     Modifiers {
         shift: true,
         ..Modifiers::default()
+    }
+}
+
+/// The character a key that types `character` types with shift on a US keyboard.
+fn us_shifted(character: char) -> char {
+    const SHIFTED_DIGITS: [char; 10] = [')', '!', '@', '#', '$', '%', '^', '&', '*', '('];
+    match character.to_digit(10) {
+        Some(digit) => SHIFTED_DIGITS[digit as usize],
+        None => character.to_ascii_uppercase(),
     }
 }
 
@@ -470,6 +485,19 @@ mod tests {
         assert_eq!(event.text, "A");
         let KeyPress(event) = "Enter".parse().expect("valid");
         assert_eq!((event.text.as_str(), event.unshifted.as_str()), ("", ""));
+    }
+
+    #[test]
+    fn shift_types_the_shifted_character_and_says_it_was_used() {
+        let KeyPress(event) = "shift+Digit1".parse().expect("valid");
+        assert_eq!((event.text.as_str(), event.unshifted.as_str()), ("!", "1"));
+        let used = event.consumed_modifiers.expect("set");
+        assert!(used.shift, "shift went into the text");
+        let KeyPress(event) = "shift+KeyA".parse().expect("valid");
+        assert_eq!(event.text, "A");
+        assert!(event.consumed_modifiers.expect("set").shift);
+        let KeyPress(event) = "KeyA".parse().expect("valid");
+        assert!(!event.consumed_modifiers.unwrap_or_default().shift);
     }
 
     #[test]

@@ -1,10 +1,11 @@
 ---
 source: crates/shoji-cli/tests/cli.rs
-expression: "home.ok(&[command, \"--help\"])"
+expression: home.ok(&args)
 ---
 Print a pane's text: the screen, and optionally its scrollback.
 
 Lines come out as a user copying them would get them: wrapped lines joined, trailing spaces removed.
+Scrollback is counted in rows, so a wrapped line counts once for each row it fills.
 
 Usage: shoji capture [OPTIONS] <PANE>
 
@@ -16,8 +17,8 @@ Options:
       --json
           Print the result as JSON
 
-      --scrollback <LINES>
-          How many lines of scrollback above the screen to include, or "all"
+      --scrollback <ROWS>
+          How many rows of scrollback above the screen to include, or "all"
           
           [default: 0]
 
