@@ -219,6 +219,11 @@ pub struct Pane {
     /// Set once the program has exited.
     #[prost(message, optional, tag = "4")]
     pub exit_status: ::core::option::Option<ExitStatus>,
+    /// The name of a job the program started that runs in the foreground, such as `vim`
+    /// started from a shell; empty when the program itself is in the foreground, or it
+    /// has exited.
+    #[prost(string, tag = "5")]
+    pub foreground_job: ::prost::alloc::string::String,
 }
 /// How a pane's program ended.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
@@ -3596,6 +3601,9 @@ impl serde::Serialize for Pane {
         if self.exit_status.is_some() {
             len += 1;
         }
+        if !self.foreground_job.is_empty() {
+            len += 1;
+        }
         let mut struct_ser = serializer.serialize_struct("shoji.v1.Pane", len)?;
         if self.id != 0 {
             #[allow(clippy::needless_borrow)]
@@ -3610,6 +3618,9 @@ impl serde::Serialize for Pane {
         }
         if let Some(v) = self.exit_status.as_ref() {
             struct_ser.serialize_field("exitStatus", v)?;
+        }
+        if !self.foreground_job.is_empty() {
+            struct_ser.serialize_field("foregroundJob", &self.foreground_job)?;
         }
         struct_ser.end()
     }
@@ -3626,6 +3637,8 @@ impl<'de> serde::Deserialize<'de> for Pane {
             "title",
             "exit_status",
             "exitStatus",
+            "foreground_job",
+            "foregroundJob",
         ];
 
         #[allow(clippy::enum_variant_names)]
@@ -3634,6 +3647,7 @@ impl<'de> serde::Deserialize<'de> for Pane {
             Size,
             Title,
             ExitStatus,
+            ForegroundJob,
         }
         impl<'de> serde::Deserialize<'de> for GeneratedField {
             fn deserialize<D>(deserializer: D) -> std::result::Result<GeneratedField, D::Error>
@@ -3659,6 +3673,7 @@ impl<'de> serde::Deserialize<'de> for Pane {
                             "size" => Ok(GeneratedField::Size),
                             "title" => Ok(GeneratedField::Title),
                             "exitStatus" | "exit_status" => Ok(GeneratedField::ExitStatus),
+                            "foregroundJob" | "foreground_job" => Ok(GeneratedField::ForegroundJob),
                             _ => Err(serde::de::Error::unknown_field(value, FIELDS)),
                         }
                     }
@@ -3682,6 +3697,7 @@ impl<'de> serde::Deserialize<'de> for Pane {
                 let mut size__ = None;
                 let mut title__ = None;
                 let mut exit_status__ = None;
+                let mut foreground_job__ = None;
                 while let Some(k) = map_.next_key()? {
                     match k {
                         GeneratedField::Id => {
@@ -3710,6 +3726,12 @@ impl<'de> serde::Deserialize<'de> for Pane {
                             }
                             exit_status__ = map_.next_value()?;
                         }
+                        GeneratedField::ForegroundJob => {
+                            if foreground_job__.is_some() {
+                                return Err(serde::de::Error::duplicate_field("foregroundJob"));
+                            }
+                            foreground_job__ = Some(map_.next_value()?);
+                        }
                     }
                 }
                 Ok(Pane {
@@ -3717,6 +3739,7 @@ impl<'de> serde::Deserialize<'de> for Pane {
                     size: size__,
                     title: title__.unwrap_or_default(),
                     exit_status: exit_status__,
+                    foreground_job: foreground_job__.unwrap_or_default(),
                 })
             }
         }

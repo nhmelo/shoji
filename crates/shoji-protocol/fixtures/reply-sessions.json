@@ -13,7 +13,8 @@
                 "rows": 24,
                 "columns": 80
               },
-              "title": "vim README.md"
+              "title": "vim README.md",
+              "foregroundJob": "vim"
             }
           ]
         }

@@ -82,7 +82,8 @@ Treat every change to it as an API change.
 
 1. Edit `shoji.proto`. Add fields, messages, `oneof` cases and enum values; never renumber,
    remove or repurpose one. Document every addition in the schema.
-2. Bump the minor version in `PROTOCOL_VERSION` (`crates/shoji-protocol/src/version.rs`);
+2. Bump the minor version in `PROTOCOL_VERSION` (`crates/shoji-protocol/src/version.rs`)
+   and its Swift twin, `WireProtocolVersion.current` (`app/Sources/ShojiProtocol/ProtocolVersion.swift`);
    a change that isn't an addition needs a new major version and a `shoji.v2` package.
 3. Add a sample of each new message or case to `crates/shoji-protocol/tests/fixtures.rs`,
    and tag new requests in `Access`.

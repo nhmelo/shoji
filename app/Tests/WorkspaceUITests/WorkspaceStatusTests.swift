@@ -56,7 +56,8 @@ struct WorkspaceStatusTests {
             connection: .connected(daemon), pane: pane(exit: .code(2)), appBuildID: "0.1.0+aaaa")
         #expect(
             exited.problem
-                == "The program exited with code 2. Choose File ▸ New Session to start another.")
+                == "The program exited with code 2. Close the pane with ⌘W, or choose File ▸ New Session to start another."
+        )
         let killed = WorkspaceStatus(
             connection: .connected(daemon), pane: pane(exit: .signal(9)), appBuildID: "0.1.0+aaaa")
         #expect(killed.problem?.hasPrefix("The program was ended by signal 9.") == true)

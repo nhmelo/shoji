@@ -239,6 +239,48 @@ struct WorkspaceStoreTests {
         await #expect(throws: DaemonClientError.self) { try await store.killSession(SessionID(1)) }
     }
 
+    @Test func `closing the pane on show ends it and shows the next running pane`() async throws {
+        await daemon.addSession(id: 2, name: "done", pane: 8, size: size(2, 4))
+        await daemon.addSession(id: 3, name: "logs", pane: 9, size: size(2, 4))
+        try await showWork()
+        daemon.post(
+            .paneExited(
+                .with {
+                    $0.paneID = 8
+                    $0.status = .with { $0.code = 0 }
+                }))
+        try await eventually { store.pane(PaneID(8))?.exitStatus != nil }
+
+        try await store.closeShownPane()
+        #expect(await daemon.sessions.map(\.name) == ["done", "logs"])
+        #expect(store.sessions.map(\.name) == ["done", "logs"])
+        #expect(store.shownPane == PaneID(9))
+        #expect(await daemon.attached.last == 9)
+    }
+
+    @Test func `closing the last running pane shows none`() async throws {
+        try await showWork()
+        try await store.closeShownPane()
+        #expect(await daemon.sessions.isEmpty)
+        #expect(store.sessions.isEmpty)
+        #expect(store.shownPane == nil && store.screen == nil)
+        try await store.closeShownPane()  // Nothing left to close.
+    }
+
+    @Test func `closing a pane another client ended just removes it`() async throws {
+        try await showWork()
+        await daemon.removeAllSessions()
+        try await store.closeShownPane()
+        #expect(store.sessions.isEmpty && store.shownPane == nil)
+    }
+
+    @Test func `the job in the foreground is asked for when it's needed`() async throws {
+        try await showWork()
+        #expect(try await store.foregroundJobInShownPane() == nil)
+        await daemon.setForegroundJob("vim", in: 7)
+        #expect(try await store.foregroundJobInShownPane() == "vim")
+    }
+
     @Test func `opening shows the first pane whose program still runs`() async throws {
         await daemon.addSession(id: 1, name: "done", pane: 7, size: size(2, 4))
         await daemon.addSession(id: 2, name: "live", pane: 8, size: size(2, 4))

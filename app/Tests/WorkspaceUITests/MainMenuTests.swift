@@ -30,6 +30,7 @@ extension MainMenuTests {
                 "q", [.command, .option]
             ),
             (#selector(AppController.newSession(_:)), "New Session", "n", .command),
+            (#selector(NSWindow.performClose(_:)), "Close Pane", "w", .command),
             (#selector(NSText.paste(_:)), "Paste", "v", .command),
             (#selector(NSWindow.performMiniaturize(_:)), "Minimize", "m", .command),
             (

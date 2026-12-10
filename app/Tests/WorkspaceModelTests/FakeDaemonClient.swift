@@ -54,6 +54,11 @@ actor FakeDaemonClient: DaemonClientProtocol {
             }
             sessions.remove(at: index)
             return .done(.init())
+        case .killPane(let kill):
+            guard let (session, index) = pane(kill.paneID) else { throw Self.error(.paneNotFound) }
+            sessions[session].panes.remove(at: index)
+            if sessions[session].panes.isEmpty { sessions.remove(at: session) }
+            return .done(.init())
         case .attach(let attach):
             guard pane(attach.paneID) != nil else { throw Self.error(.paneNotFound) }
             return .done(.init())
@@ -100,6 +105,13 @@ actor FakeDaemonClient: DaemonClientProtocol {
                     }
                 ]
             })
+    }
+
+    /// Says `job` runs in the foreground of `pane`, without telling the store, as the
+    /// daemon does.
+    func setForegroundJob(_ job: String, in pane: UInt64) {
+        guard let (session, index) = self.pane(pane) else { return }
+        sessions[session].panes[index].foregroundJob = job
     }
 
     /// Sets every pane's history (see ``history``).

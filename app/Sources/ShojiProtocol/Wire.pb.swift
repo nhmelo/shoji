@@ -777,6 +777,11 @@ public nonisolated struct WirePane: Sendable {
   /// Clears the value of `exitStatus`. Subsequent reads from it will return its default value.
   public mutating func clearExitStatus() {self._exitStatus = nil}
 
+  /// The name of a job the program started that runs in the foreground, such as `vim`
+  /// started from a shell; empty when the program itself is in the foreground, or it
+  /// has exited.
+  public var foregroundJob: String = String()
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -2370,7 +2375,7 @@ nonisolated extension WireSession: SwiftProtobuf.Message, SwiftProtobuf._Message
 
 nonisolated extension WirePane: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Pane"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}size\0\u{1}title\0\u{3}exit_status\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}size\0\u{1}title\0\u{3}exit_status\0\u{3}foreground_job\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2382,6 +2387,7 @@ nonisolated extension WirePane: SwiftProtobuf.Message, SwiftProtobuf._MessageImp
       case 2: try { try decoder.decodeSingularMessageField(value: &self._size) }()
       case 3: try { try decoder.decodeSingularStringField(value: &self.title) }()
       case 4: try { try decoder.decodeSingularMessageField(value: &self._exitStatus) }()
+      case 5: try { try decoder.decodeSingularStringField(value: &self.foregroundJob) }()
       default: break
       }
     }
@@ -2404,6 +2410,9 @@ nonisolated extension WirePane: SwiftProtobuf.Message, SwiftProtobuf._MessageImp
     try { if let v = self._exitStatus {
       try visitor.visitSingularMessageField(value: v, fieldNumber: 4)
     } }()
+    if !self.foregroundJob.isEmpty {
+      try visitor.visitSingularStringField(value: self.foregroundJob, fieldNumber: 5)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -2412,6 +2421,7 @@ nonisolated extension WirePane: SwiftProtobuf.Message, SwiftProtobuf._MessageImp
     if lhs._size != rhs._size {return false}
     if lhs.title != rhs.title {return false}
     if lhs._exitStatus != rhs._exitStatus {return false}
+    if lhs.foregroundJob != rhs.foregroundJob {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

@@ -6,7 +6,7 @@ import WorkspaceModel
 /// the app-wide menu commands (New Session, Quit and End All Sessions).
 ///
 /// Quitting leaves the daemon and its sessions running, so reopening the app shows them
-/// again; only Quit and End All Sessions ends them.
+/// again; only Quit and End All Sessions ends them, and Close Pane ends one pane.
 public final class AppController: NSObject, NSApplicationDelegate {
     private let store: WorkspaceStore
     private let windowController: WorkspaceWindowController
@@ -29,7 +29,7 @@ public final class AppController: NSObject, NSApplicationDelegate {
         Task { await store.start() }
     }
 
-    /// Quits with the window: the sessions live on in the daemon.
+    /// Quits with the window, which closes once no pane is left to show.
     public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
     }

@@ -108,12 +108,16 @@ public final class WorkspaceStore {
     /// - Throws: ``DaemonClientError`` if the daemon couldn't be asked, or refused.
     public func open() async throws {
         guard shownPane == nil else { return }
-        let running = sessions.lazy.flatMap(\.panes).first { $0.exitStatus == nil }
-        if let running {
+        if let running = firstRunningPane {
             try await show(running.id)
         } else {
             try await openNewSession()
         }
+    }
+
+    /// The first of the daemon's panes whose program still runs, or `nil` for none.
+    private var firstRunningPane: Pane? {
+        sessions.lazy.flatMap(\.panes).first { $0.exitStatus == nil }
     }
 
     /// Creates a session running the user's login shell, at the view's size, and shows
@@ -164,6 +168,41 @@ public final class WorkspaceStore {
             shownPane = nil
             clearScreen()
         }
+    }
+
+    /// The job running in the foreground of the pane on show, which closing the pane
+    /// would end, as the daemon says now. `nil` if there's none, or no pane is shown.
+    ///
+    /// - Throws: ``DaemonClientError`` if the daemon couldn't be asked.
+    public func foregroundJobInShownPane() async throws -> String? {
+        guard shownPane != nil else { return nil }
+        try await refreshSessions()
+        return shownPane.flatMap(pane)?.foregroundJob
+    }
+
+    /// Ends the pane on show and its program, removes it from ``sessions`` (with its
+    /// session, if it was the last pane there), and shows the first other pane whose
+    /// program still runs, or none. A pane that ended meanwhile is just removed. Does
+    /// nothing if no pane is shown.
+    ///
+    /// - Throws: ``DaemonClientError`` if the daemon couldn't be asked; the pane stays
+    ///   on show then.
+    public func closeShownPane() async throws {
+        guard let closing = shownPane else { return }
+        do {
+            let result = try await client.send(.killPane(.with { $0.paneID = closing.rawValue }))
+            guard case .done = result else { unexpected(result, for: "ending a pane") }
+        } catch DaemonClientError.daemon(let error)
+            where error.code == .paneNotFound || error.code == .paneExited
+        {
+            // Another client ended it first.
+        }
+        for session in sessions.indices {
+            sessions[session].panes.removeAll { $0.id == closing }
+        }
+        sessions.removeAll { $0.panes.isEmpty }
+        // Shown directly, so the store never shows no pane while another runs.
+        try await show(firstRunningPane?.id)
     }
 
     /// Ends every session, as "Quit and End All Sessions" does. Sessions that ended

@@ -176,6 +176,7 @@ impl Sessions {
                 summary: Some(PaneSummary {
                     size,
                     title: String::new(),
+                    foreground_job: None,
                 }),
                 status: pane.status(),
             }],

@@ -51,12 +51,17 @@ public struct Pane: Hashable, Sendable, Identifiable {
     public var title: String?
     /// How its program ended, or `nil` while it runs.
     public var exitStatus: ExitStatus?
+    /// The name of a job its program started that runs in the foreground, such as `vim`
+    /// started from a shell, or `nil` for none. It changes without the daemon saying so,
+    /// so it's as of the last time the sessions were listed.
+    public var foregroundJob: String?
 
     init(_ wire: WirePane) {
         id = PaneID(wire.id)
         size = GridSize(wire.size)
         title = wire.title.isEmpty ? nil : wire.title
         exitStatus = wire.hasExitStatus ? ExitStatus(wire.exitStatus) : nil
+        foregroundJob = wire.foregroundJob.isEmpty ? nil : wire.foregroundJob
     }
 }
 

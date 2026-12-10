@@ -244,6 +244,33 @@ async fn spawning_a_missing_program_fails() {
     assert!(matches!(error, SpawnError::Process { .. }), "{error:?}");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_job_in_the_foreground_is_reported_by_name() {
+    // With job control on (`set -m`), the shell gives each job its own process group
+    // and the terminal's foreground, as an interactive shell does.
+    let pane = shell(1, "set -m; echo ready; read line; sleep 1000", &[]);
+    Mirror::new().wait_for_text(&pane, "ready").await;
+    let summary = pane.summary().await.expect("the pane runs");
+    assert_eq!(
+        summary.foreground_job, None,
+        "the shell itself is in the foreground"
+    );
+
+    pane.write(b"\r".to_vec()).await.expect("takes input");
+    timeout(TIMEOUT, async {
+        loop {
+            let summary = pane.summary().await.expect("the pane runs");
+            if summary.foreground_job.as_deref() == Some("sleep") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("sleep is reported in the foreground");
+    pane.close().await;
+}
+
 /// Starts a pane whose shell and two background processes all hold `fifo` open for
 /// writing, with `prelude` run first, and returns once they're running.
 async fn pane_with_a_process_group(prelude: &str, fifo: &Path) -> Pane {

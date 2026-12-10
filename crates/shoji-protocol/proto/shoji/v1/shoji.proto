@@ -190,6 +190,10 @@ message Pane {
   string title = 3;
   // Set once the program has exited.
   ExitStatus exit_status = 4;
+  // The name of a job the program started that runs in the foreground, such as `vim`
+  // started from a shell; empty when the program itself is in the foreground, or it
+  // has exited.
+  string foreground_job = 5;
 }
 
 // How a pane's program ended.

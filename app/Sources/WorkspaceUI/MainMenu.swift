@@ -68,13 +68,19 @@ public enum MainMenu {
         return menu
     }
 
-    /// File: New Session.
+    /// File: New Session, and Close Pane, which closes the window as its close button
+    /// does (see ``WorkspaceWindowController``).
     private static func fileMenu() -> NSMenu {
         let menu = NSMenu(title: "File")
         menu.addItem(
             withTitle: "New Session",
             action: #selector(AppController.newSession(_:)),
             keyEquivalent: "n"
+        )
+        menu.addItem(
+            withTitle: "Close Pane",
+            action: #selector(NSWindow.performClose(_:)),
+            keyEquivalent: "w"
         )
         return menu
     }

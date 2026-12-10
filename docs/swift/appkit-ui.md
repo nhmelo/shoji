@@ -46,6 +46,7 @@ than a few hundred lines is a sign that logic has crept in.
 - **Standard menus** (App, File, Edit, View, Window, Help) with standard key equivalents. Every command is reachable from a menu, so it's discoverable and remappable in System Settings.
 - **Respect system settings**: appearance (light/dark), accent color, Reduce Motion, Increase Contrast, scroll direction and trackpad behavior.
 - **Window behavior**: full screen, tabs and window restoration behave the way users expect from other Mac apps.
+- **Closing** works as in Terminal: ⌘W (File ▸ Close Pane) and the window's close button close the pane on show and end its program, asking first if it runs a foreground job, and show the next running pane; the window closes when none is left. Quitting (⌘Q) is how to leave sessions running.
 - **Accessibility**: all chrome (tabs, splits, sidebar, settings) is reachable by keyboard and labeled for VoiceOver. Terminal content exposes text to accessibility APIs.
 
 ### 6. Layout performance

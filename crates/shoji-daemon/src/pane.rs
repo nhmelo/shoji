@@ -138,6 +138,9 @@ pub struct PaneSummary {
     pub size: GridSize,
     /// The title the program set, or empty.
     pub title: String,
+    /// The name of a job the program started that runs in the foreground, such as `vim`
+    /// started from a shell; `None` when the program itself is in the foreground.
+    pub foreground_job: Option<String>,
 }
 
 /// Why a request to a pane failed.
@@ -358,7 +361,7 @@ impl Pane {
         .map_err(PaneError::from)
     }
 
-    /// The pane's size and title now.
+    /// The pane's size, title and foreground job now.
     ///
     /// # Errors
     ///
@@ -559,6 +562,7 @@ impl PaneTask {
                 let _ = reply.send(PaneSummary {
                     size: self.terminal.size(),
                     title: self.screen.title.clone(),
+                    foreground_job: self.pty.foreground_job(&self.process),
                 });
             }
             Request::Close => unreachable!("the run loop stops on Close"),

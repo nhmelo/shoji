@@ -254,14 +254,19 @@ pub(crate) fn wire_session(session: SessionInfo) -> wire::Session {
 }
 
 fn wire_pane(pane: PaneInfo) -> wire::Pane {
-    let (size, title) = match pane.summary {
-        Some(summary) => (Some(wire_size(summary.size)), summary.title),
-        None => (None, String::new()),
+    let (size, title, foreground_job) = match pane.summary {
+        Some(summary) => (
+            Some(wire_size(summary.size)),
+            summary.title,
+            summary.foreground_job.unwrap_or_default(),
+        ),
+        None => (None, String::new(), String::new()),
     };
     wire::Pane {
         id: pane.id.0,
         size,
         title,
+        foreground_job,
         exit_status: match pane.status {
             PaneStatus::Exited(status) => Some(wire_exit_status(status)),
             PaneStatus::Running | PaneStatus::Failed => None,

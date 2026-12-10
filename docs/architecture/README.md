@@ -84,7 +84,9 @@ controlling terminal, so it and everything it starts form one process group. The
 notices the program's exit without reaping it, keeps the exit status, and reaps it only
 when the pane closes: until then the group's id can't be reused, so signalling the group
 is always safe. Closing a pane sends the group SIGHUP, then SIGKILL once the program has
-exited or after a one-second grace.
+exited or after a one-second grace. Listing sessions names each pane's foreground job: the
+terminal's foreground process group (`tcgetpgrp`) when it isn't the program's own, such
+as `vim` started from a shell. Clients use it to ask before closing a pane that's busy.
 
 **Lifecycle.** One daemon runs per user and [channel](glossary.md#system). It holds an
 `flock` on `shojid.lock` in its state directory (`~/Library/Application Support/shoji/<channel>/`,

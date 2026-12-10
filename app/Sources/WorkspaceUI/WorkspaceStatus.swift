@@ -30,6 +30,6 @@ struct WorkspaceStatus: Equatable {
             case .code(let code): "The program exited with code \(code)."
             case .signal(let signal): "The program was ended by signal \(signal)."
             }
-        problem = "\(ended) Choose File ▸ New Session to start another."
+        problem = "\(ended) Close the pane with ⌘W, or choose File ▸ New Session to start another."
     }
 }

@@ -108,6 +108,7 @@ fn pane() -> Pane {
         size: Some(size(24, 80)),
         title: "vim README.md".into(),
         exit_status: None,
+        foreground_job: "vim".into(),
     }
 }
 

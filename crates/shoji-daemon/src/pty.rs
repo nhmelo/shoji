@@ -7,12 +7,12 @@
 //! close-on-exec, and [`mark_inherited_fds_cloexec`] covers what it inherited.
 //!
 //! This is the one module in the daemon allowed `unsafe` code: setting up the child
-//! between `fork` and `exec`, and setting flags on inherited descriptors. Each block
-//! carries its safety argument.
+//! between `fork` and `exec`, setting flags on inherited descriptors, and reading a
+//! process's name. Each block carries its safety argument.
 
 #![allow(
     unsafe_code,
-    reason = "process setup between fork and exec, and descriptor flags; each block has a safety argument"
+    reason = "process setup between fork and exec, descriptor flags and process names; each block has a safety argument"
 )]
 
 use std::fs;
@@ -214,6 +214,38 @@ impl Pty {
     pub(crate) fn resize(&self, size: GridSize) -> io::Result<()> {
         Ok(termios::tcsetwinsize(self.master.get_ref(), winsize(size))?)
     }
+
+    /// The name of the job in the terminal's foreground, if it isn't `program`'s own
+    /// process group: a program that a shell started and waits on, such as `vim`. `None`
+    /// also when the terminal has no foreground group, or its leader has exited.
+    pub(crate) fn foreground_job(&self, program: &Process) -> Option<String> {
+        let group = termios::tcgetpgrp(self.master.get_ref()).ok()?;
+        if group == program.pid {
+            return None;
+        }
+        process_name(group)
+    }
+}
+
+/// The name of process `pid`, as `ps -c` shows it, or `None` if there's no such process.
+fn process_name(pid: Pid) -> Option<String> {
+    // MAXCOMLEN is 16; `proc_name` returns up to twice that for long names.
+    let mut name = [0_u8; 64];
+    let capacity = u32::try_from(name.len()).expect("the buffer is 64 bytes");
+    // SAFETY: `name` is a live, writable buffer of `capacity` bytes, and `proc_name`
+    // writes at most `capacity` bytes into it. It returns how many it wrote, or 0 on
+    // failure; it keeps no pointer to the buffer.
+    let written = unsafe {
+        libc::proc_name(
+            pid.as_raw_nonzero().get(),
+            name.as_mut_ptr().cast(),
+            capacity,
+        )
+    };
+    let written = usize::try_from(written)
+        .ok()
+        .filter(|&len| len > 0 && len <= name.len())?;
+    Some(String::from_utf8_lossy(&name[..written]).into_owned())
 }
 
 /// Reads from a PTY master, treating EIO, which macOS returns once the other end is
